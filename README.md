@@ -4,6 +4,8 @@
 
 一个可交互的「靶场遥测记录纸台」：把程序化 J-36 P2 外形、120 Hz 六自由度飞行动力学、ISA 大气、分层云/地形/风场、可交互相机、实时 HUD 与三通道示波纸带放进同一个运行循环。项目把**公开证据**（影像可见外形与开源报道）、**明确标注的仿真假设**（SIM）和**未验证项**分开呈现，而不是把仿真数字包装成实机性能。
 
+**🔗 在线演示（GitHub Pages）**：<https://mzmpy.github.io/aircraft-carrier/>
+
 | 最终状态（t16 独立评审） | 证据 |
 |---|---|
 | **verdict: PASS** — 49 项可验证 Must：30 PASS / 19 PARTIAL（仅浏览器专属子判据）/ **0 FAIL**；3 项 Should 全部 PASS | [review-report.md](docs/review-report.md) · [final-report.md](docs/final-report.md) |
@@ -81,6 +83,10 @@ npx playwright test               # 配置自动启动 127.0.0.1:4173 dev server
 | `npx playwright test` | 1（阻塞） | `Error: spawn EPERM`；**未运行、未声称通过**；无最终浏览器截图 |
 
 完整实测记录、构建产物大小与链接校验：[docs/evidence/final/README.md](docs/evidence/final/README.md) · [final-results.json](docs/evidence/final/final-results.json)。
+
+### 部署（GitHub Pages）
+
+推送到 `main` 会触发 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)：`npm ci` → `npm run build`（`VITE_BASE_PATH=/aircraft-carrier/`）→ 上传 `dist/` → `actions/deploy-pages` 发布。线上地址：<https://mzmpy.github.io/aircraft-carrier/>。本地 `npm run dev` / `npm run build` 未设置该变量时仍使用 `base: '/'`。
 
 ## 操作与交互
 
