@@ -1,0 +1,153 @@
+{
+  "provenance": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+  "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run.",
+  "browserCaptureBlocker": "Chrome headless exits 1: mojo/public/cpp/platform/platform_channel.cc Check failed (0x5 access denied) creating named-pipe IPC channel inside DSH Windows sandbox; external Temp profile lock also 0x5. Node unit tests and CPU geometry renders run cleanly.",
+  "qualityTiersDefaultVisual": {
+    "high": {
+      "quality": "high",
+      "triangles": 118318,
+      "visibleMeshCount": 71,
+      "drawCallEstimate": 71,
+      "materialCount": 16,
+      "textureCount": 4,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      }
+    },
+    "medium": {
+      "quality": "medium",
+      "triangles": 50524,
+      "visibleMeshCount": 67,
+      "drawCallEstimate": 67,
+      "materialCount": 15,
+      "textureCount": 4,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5087347030639648,
+          "z": 10.207568176230462
+        }
+      }
+    },
+    "low": {
+      "quality": "low",
+      "triangles": 17112,
+      "visibleMeshCount": 42,
+      "drawCallEstimate": 42,
+      "materialCount": 10,
+      "textureCount": 3,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.5930110013484957,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5088250637054443,
+          "z": 10.207568176230462
+        }
+      }
+    }
+  },
+  "renderedViews": {
+    "front": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 855
+    },
+    "top": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 575
+    },
+    "rear-quarter": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 554
+    },
+    "front-quarter": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 549
+    },
+    "rear": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 476
+    },
+    "side": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 777
+    },
+    "m6-airbrake": {
+      "quality": "high",
+      "triangles": 118318,
+      "drawCallEstimate": 71,
+      "materialCount": 16,
+      "renderMs": 557
+    },
+    "canopy-closeup": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 833
+    },
+    "canopy-open": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 727
+    },
+    "nozzle-closeup": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 582
+    },
+    "gear-closeup": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 852
+    },
+    "underside": {
+      "quality": "high",
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "materialCount": 15,
+      "renderMs": 634
+    }
+  }
+}

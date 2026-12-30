@@ -1,0 +1,1816 @@
+{
+  "metadata": {
+    "tierStats": {
+      "high": {
+        "quality": "high",
+        "triangles": 118318,
+        "visibleMeshCount": 71,
+        "drawCallEstimate": 71,
+        "materialCount": 16,
+        "textureCount": 4,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        }
+      },
+      "medium": {
+        "quality": "medium",
+        "triangles": 50524,
+        "visibleMeshCount": 67,
+        "drawCallEstimate": 67,
+        "materialCount": 15,
+        "textureCount": 4,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5087347030639648,
+            "z": 10.207568176230462
+          }
+        }
+      },
+      "low": {
+        "quality": "low",
+        "triangles": 17112,
+        "visibleMeshCount": 42,
+        "drawCallEstimate": 42,
+        "materialCount": 10,
+        "textureCount": 3,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.5930110013484957,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5088250637054443,
+            "z": 10.207568176230462
+          }
+        }
+      }
+    },
+    "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+    "width": 1280,
+    "height": 860,
+    "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+  },
+  "views": {
+    "metadata": {
+      "tierStats": {
+        "high": {
+          "quality": "high",
+          "triangles": 116948,
+          "visibleMeshCount": 71,
+          "drawCallEstimate": 71,
+          "materialCount": 16,
+          "textureCount": 4,
+          "boundsLocalM": {
+            "min": {
+              "x": -9.906000137329102,
+              "y": -2.601875010728836,
+              "z": -8.693079948425293
+            },
+            "max": {
+              "x": 9.906000137329102,
+              "y": 1.5089762210845947,
+              "z": 10.207568176230462
+            }
+          }
+        },
+        "medium": {
+          "quality": "medium",
+          "triangles": 49088,
+          "visibleMeshCount": 67,
+          "drawCallEstimate": 67,
+          "materialCount": 15,
+          "textureCount": 4,
+          "boundsLocalM": {
+            "min": {
+              "x": -9.906000137329102,
+              "y": -2.601875010728836,
+              "z": -8.693079948425293
+            },
+            "max": {
+              "x": 9.906000137329102,
+              "y": 1.5087347030639648,
+              "z": 10.207568176230462
+            }
+          }
+        },
+        "low": {
+          "quality": "low",
+          "triangles": 14940,
+          "visibleMeshCount": 42,
+          "drawCallEstimate": 42,
+          "materialCount": 10,
+          "textureCount": 3,
+          "boundsLocalM": {
+            "min": {
+              "x": -9.906000137329102,
+              "y": -2.5930110013484957,
+              "z": -8.693079948425293
+            },
+            "max": {
+              "x": 9.906000137329102,
+              "y": 1.5088250637054443,
+              "z": 10.207568176230462
+            }
+          }
+        }
+      },
+      "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+      "width": 1280,
+      "height": 860,
+      "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+    },
+    "views": {
+      "metadata": {
+        "tierStats": {
+          "high": {
+            "quality": "high",
+            "triangles": 116948,
+            "visibleMeshCount": 71,
+            "drawCallEstimate": 71,
+            "materialCount": 16,
+            "textureCount": 4,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            }
+          },
+          "medium": {
+            "quality": "medium",
+            "triangles": 49208,
+            "visibleMeshCount": 71,
+            "drawCallEstimate": 71,
+            "materialCount": 16,
+            "textureCount": 4,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5087347030639648,
+                "z": 10.207568176230462
+              }
+            }
+          },
+          "low": {
+            "quality": "low",
+            "triangles": 14940,
+            "visibleMeshCount": 42,
+            "drawCallEstimate": 42,
+            "materialCount": 10,
+            "textureCount": 3,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.5930110013484957,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5088250637054443,
+                "z": 10.207568176230462
+              }
+            }
+          }
+        },
+        "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+        "width": 1280,
+        "height": 860,
+        "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+      },
+      "views": {
+        "metadata": {
+          "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+          "width": 1280,
+          "height": 860,
+          "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+        },
+        "views": {
+          "metadata": {
+            "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+            "width": 1280,
+            "height": 860,
+            "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+          },
+          "views": {
+            "metadata": {
+              "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+              "width": 1280,
+              "height": 860,
+              "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+            },
+            "views": {
+              "metadata": {
+                "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+                "width": 1280,
+                "height": 860,
+                "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+              },
+              "views": {
+                "metadata": {
+                  "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+                  "width": 1280,
+                  "height": 860,
+                  "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+                },
+                "views": {
+                  "metadata": {
+                    "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+                    "width": 1280,
+                    "height": 860,
+                    "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+                  },
+                  "views": {
+                    "metadata": {
+                      "renderer": "deterministic CPU z-buffer + PCF shadow-map rasterizer of Three.js scene graph geometry",
+                      "width": 1280,
+                      "height": 860,
+                      "note": "Browser WebGL capture unavailable inside this Windows sandbox (Chrome Mojo named-pipe creation denied 0x5); tests/model/preview.html and tools/model-preview/capture.mjs provided for WebGL run."
+                    },
+                    "views": {
+                      "front": {
+                        "triangles": 113636,
+                        "drawCallEstimate": 68,
+                        "visibleMeshCount": 68,
+                        "boundsLocalM": {
+                          "min": {
+                            "x": -9.906000137329102,
+                            "y": -2.601875010728836,
+                            "z": -8.693079948425293
+                          },
+                          "max": {
+                            "x": 9.906000137329102,
+                            "y": 1.5089762210845947,
+                            "z": 10.20756817499793
+                          }
+                        },
+                        "renderMs": 858
+                      },
+                      "top": {
+                        "triangles": 113636,
+                        "drawCallEstimate": 68,
+                        "visibleMeshCount": 68,
+                        "boundsLocalM": {
+                          "min": {
+                            "x": -9.906000137329102,
+                            "y": -1.2201285362243652,
+                            "z": -8.693079948425293
+                          },
+                          "max": {
+                            "x": 9.906000137329102,
+                            "y": 1.5089762210845947,
+                            "z": 10.20756817499793
+                          }
+                        },
+                        "renderMs": 597
+                      },
+                      "rear-quarter": {
+                        "triangles": 113636,
+                        "drawCallEstimate": 68,
+                        "visibleMeshCount": 68,
+                        "boundsLocalM": {
+                          "min": {
+                            "x": -9.906000137329102,
+                            "y": -2.601875010728836,
+                            "z": -8.693079948425293
+                          },
+                          "max": {
+                            "x": 9.906000137329102,
+                            "y": 1.5089762210845947,
+                            "z": 10.20756817499793
+                          }
+                        },
+                        "renderMs": 574
+                      }
+                    },
+                    "front": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 978
+                    },
+                    "top": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -1.2201285362243652,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 816
+                    },
+                    "rear-quarter": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 641
+                    },
+                    "front-quarter": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 583
+                    },
+                    "rear": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 544
+                    },
+                    "side": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 825
+                    },
+                    "m6-airbrake": {
+                      "triangles": 116948,
+                      "drawCallEstimate": 71,
+                      "visibleMeshCount": 71,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 650
+                    },
+                    "canopy-closeup": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 879
+                    },
+                    "canopy-open": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 2.8610883025123233,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 797
+                    },
+                    "nozzle-closeup": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 647
+                    },
+                    "gear-closeup": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 956
+                    },
+                    "underside": {
+                      "triangles": 113636,
+                      "drawCallEstimate": 68,
+                      "visibleMeshCount": 68,
+                      "boundsLocalM": {
+                        "min": {
+                          "x": -9.906000137329102,
+                          "y": -2.601875010728836,
+                          "z": -8.693079948425293
+                        },
+                        "max": {
+                          "x": 9.906000137329102,
+                          "y": 1.5089762210845947,
+                          "z": 10.20756817499793
+                        }
+                      },
+                      "renderMs": 707
+                    }
+                  },
+                  "front": {
+                    "triangles": 113636,
+                    "drawCallEstimate": 68,
+                    "visibleMeshCount": 68,
+                    "boundsLocalM": {
+                      "min": {
+                        "x": -9.906000137329102,
+                        "y": -2.601875010728836,
+                        "z": -8.693079948425293
+                      },
+                      "max": {
+                        "x": 9.906000137329102,
+                        "y": 1.5089762210845947,
+                        "z": 10.207568176230462
+                      }
+                    },
+                    "renderMs": 885
+                  },
+                  "top": {
+                    "triangles": 113636,
+                    "drawCallEstimate": 68,
+                    "visibleMeshCount": 68,
+                    "boundsLocalM": {
+                      "min": {
+                        "x": -9.906000137329102,
+                        "y": -1.2201285362243652,
+                        "z": -8.693079948425293
+                      },
+                      "max": {
+                        "x": 9.906000137329102,
+                        "y": 1.5089762210845947,
+                        "z": 10.207568176230462
+                      }
+                    },
+                    "renderMs": 719
+                  },
+                  "rear-quarter": {
+                    "triangles": 113636,
+                    "drawCallEstimate": 68,
+                    "visibleMeshCount": 68,
+                    "boundsLocalM": {
+                      "min": {
+                        "x": -9.906000137329102,
+                        "y": -2.601875010728836,
+                        "z": -8.693079948425293
+                      },
+                      "max": {
+                        "x": 9.906000137329102,
+                        "y": 1.5089762210845947,
+                        "z": 10.207568176230462
+                      }
+                    },
+                    "renderMs": 760
+                  },
+                  "front-quarter": {
+                    "triangles": 113636,
+                    "drawCallEstimate": 68,
+                    "visibleMeshCount": 68,
+                    "boundsLocalM": {
+                      "min": {
+                        "x": -9.906000137329102,
+                        "y": -2.601875010728836,
+                        "z": -8.693079948425293
+                      },
+                      "max": {
+                        "x": 9.906000137329102,
+                        "y": 1.5089762210845947,
+                        "z": 10.207568176230462
+                      }
+                    },
+                    "renderMs": 683
+                  },
+                  "side": {
+                    "triangles": 113636,
+                    "drawCallEstimate": 68,
+                    "visibleMeshCount": 68,
+                    "boundsLocalM": {
+                      "min": {
+                        "x": -9.906000137329102,
+                        "y": -2.601875010728836,
+                        "z": -8.693079948425293
+                      },
+                      "max": {
+                        "x": 9.906000137329102,
+                        "y": 1.5089762210845947,
+                        "z": 10.207568176230462
+                      }
+                    },
+                    "renderMs": 1123
+                  },
+                  "underside": {
+                    "triangles": 113636,
+                    "drawCallEstimate": 68,
+                    "visibleMeshCount": 68,
+                    "boundsLocalM": {
+                      "min": {
+                        "x": -9.906000137329102,
+                        "y": -2.601875010728836,
+                        "z": -8.693079948425293
+                      },
+                      "max": {
+                        "x": 9.906000137329102,
+                        "y": 1.5089762210845947,
+                        "z": 10.207568176230462
+                      }
+                    },
+                    "renderMs": 1009
+                  }
+                },
+                "front": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 896
+                },
+                "top": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -1.2201285362243652,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 705
+                },
+                "rear-quarter": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1001
+                },
+                "front-quarter": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 923
+                },
+                "rear": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 945
+                },
+                "side": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1232
+                },
+                "m6-airbrake": {
+                  "triangles": 116948,
+                  "drawCallEstimate": 71,
+                  "visibleMeshCount": 71,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1065
+                },
+                "canopy-closeup": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1417
+                },
+                "canopy-open": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 2.8587771010300274,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1274
+                },
+                "nozzle-closeup": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1086
+                },
+                "gear-closeup": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1983
+                },
+                "underside": {
+                  "triangles": 113636,
+                  "drawCallEstimate": 68,
+                  "visibleMeshCount": 68,
+                  "boundsLocalM": {
+                    "min": {
+                      "x": -9.906000137329102,
+                      "y": -2.601875010728836,
+                      "z": -8.693079948425293
+                    },
+                    "max": {
+                      "x": 9.906000137329102,
+                      "y": 1.5089762210845947,
+                      "z": 10.207568176230462
+                    }
+                  },
+                  "renderMs": 1103
+                }
+              },
+              "nozzle-closeup": {
+                "triangles": 113636,
+                "drawCallEstimate": 68,
+                "visibleMeshCount": 68,
+                "boundsLocalM": {
+                  "min": {
+                    "x": -9.906000137329102,
+                    "y": -2.601875010728836,
+                    "z": -8.693079948425293
+                  },
+                  "max": {
+                    "x": 9.906000137329102,
+                    "y": 1.5089762210845947,
+                    "z": 10.207568176230462
+                  }
+                },
+                "renderMs": 732
+              },
+              "gear-closeup": {
+                "triangles": 113636,
+                "drawCallEstimate": 68,
+                "visibleMeshCount": 68,
+                "boundsLocalM": {
+                  "min": {
+                    "x": -9.906000137329102,
+                    "y": -2.601875010728836,
+                    "z": -8.693079948425293
+                  },
+                  "max": {
+                    "x": 9.906000137329102,
+                    "y": 1.5089762210845947,
+                    "z": 10.207568176230462
+                  }
+                },
+                "renderMs": 775
+              }
+            },
+            "front": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 891
+            },
+            "top": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -1.2201285362243652,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 583
+            },
+            "rear-quarter": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 545
+            },
+            "front-quarter": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 575
+            },
+            "rear": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 513
+            },
+            "side": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 757
+            },
+            "m6-airbrake": {
+              "triangles": 116948,
+              "drawCallEstimate": 71,
+              "visibleMeshCount": 71,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 570
+            },
+            "canopy-closeup": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 803
+            },
+            "canopy-open": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 2.8587771010300274,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 701
+            },
+            "nozzle-closeup": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 576
+            },
+            "gear-closeup": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 816
+            },
+            "underside": {
+              "triangles": 113636,
+              "drawCallEstimate": 68,
+              "visibleMeshCount": 68,
+              "boundsLocalM": {
+                "min": {
+                  "x": -9.906000137329102,
+                  "y": -2.601875010728836,
+                  "z": -8.693079948425293
+                },
+                "max": {
+                  "x": 9.906000137329102,
+                  "y": 1.5089762210845947,
+                  "z": 10.207568176230462
+                }
+              },
+              "renderMs": 622
+            }
+          },
+          "front": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 840
+          },
+          "top": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -1.2201285362243652,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 556
+          },
+          "rear-quarter": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 571
+          },
+          "front-quarter": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 565
+          },
+          "rear": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 511
+          },
+          "side": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 742
+          },
+          "m6-airbrake": {
+            "triangles": 116948,
+            "drawCallEstimate": 71,
+            "visibleMeshCount": 71,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 579
+          },
+          "canopy-closeup": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 818
+          },
+          "canopy-open": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 2.8587771010300274,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 709
+          },
+          "nozzle-closeup": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 567
+          },
+          "gear-closeup": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 850
+          },
+          "underside": {
+            "triangles": 113636,
+            "drawCallEstimate": 68,
+            "visibleMeshCount": 68,
+            "boundsLocalM": {
+              "min": {
+                "x": -9.906000137329102,
+                "y": -2.601875010728836,
+                "z": -8.693079948425293
+              },
+              "max": {
+                "x": 9.906000137329102,
+                "y": 1.5089762210845947,
+                "z": 10.207568176230462
+              }
+            },
+            "renderMs": 600
+          }
+        },
+        "front": {
+          "triangles": 113636,
+          "drawCallEstimate": 68,
+          "visibleMeshCount": 68,
+          "boundsLocalM": {
+            "min": {
+              "x": -9.906000137329102,
+              "y": -2.601875010728836,
+              "z": -8.693079948425293
+            },
+            "max": {
+              "x": 9.906000137329102,
+              "y": 1.5089762210845947,
+              "z": 10.207568176230462
+            }
+          },
+          "renderMs": 831
+        },
+        "top": {
+          "triangles": 113636,
+          "drawCallEstimate": 68,
+          "visibleMeshCount": 68,
+          "boundsLocalM": {
+            "min": {
+              "x": -9.906000137329102,
+              "y": -1.2201285362243652,
+              "z": -8.693079948425293
+            },
+            "max": {
+              "x": 9.906000137329102,
+              "y": 1.5089762210845947,
+              "z": 10.207568176230462
+            }
+          },
+          "renderMs": 554
+        },
+        "rear-quarter": {
+          "triangles": 113636,
+          "drawCallEstimate": 68,
+          "visibleMeshCount": 68,
+          "boundsLocalM": {
+            "min": {
+              "x": -9.906000137329102,
+              "y": -2.601875010728836,
+              "z": -8.693079948425293
+            },
+            "max": {
+              "x": 9.906000137329102,
+              "y": 1.5089762210845947,
+              "z": 10.207568176230462
+            }
+          },
+          "renderMs": 517
+        }
+      },
+      "front": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 883
+      },
+      "top": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -1.2201285362243652,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 558
+      },
+      "rear-quarter": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 527
+      },
+      "front-quarter": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 550
+      },
+      "rear": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 489
+      },
+      "side": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 722
+      },
+      "m6-airbrake": {
+        "triangles": 116948,
+        "drawCallEstimate": 71,
+        "visibleMeshCount": 71,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 575
+      },
+      "canopy-closeup": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 835
+      },
+      "canopy-open": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 2.8587771010300274,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 729
+      },
+      "nozzle-closeup": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 754
+      },
+      "gear-closeup": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 898
+      },
+      "underside": {
+        "triangles": 113636,
+        "drawCallEstimate": 68,
+        "visibleMeshCount": 68,
+        "boundsLocalM": {
+          "min": {
+            "x": -9.906000137329102,
+            "y": -2.601875010728836,
+            "z": -8.693079948425293
+          },
+          "max": {
+            "x": 9.906000137329102,
+            "y": 1.5089762210845947,
+            "z": 10.207568176230462
+          }
+        },
+        "renderMs": 644
+      }
+    },
+    "front": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 855
+    },
+    "top": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -1.2201285362243652,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 575
+    },
+    "rear-quarter": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 554
+    },
+    "front-quarter": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 549
+    },
+    "rear": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 476
+    },
+    "side": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 777
+    },
+    "m6-airbrake": {
+      "triangles": 118318,
+      "drawCallEstimate": 71,
+      "visibleMeshCount": 71,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 557
+    },
+    "canopy-closeup": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 833
+    },
+    "canopy-open": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 2.7835121163891863,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 727
+    },
+    "nozzle-closeup": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 582
+    },
+    "gear-closeup": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 852
+    },
+    "underside": {
+      "triangles": 115006,
+      "drawCallEstimate": 68,
+      "visibleMeshCount": 68,
+      "boundsLocalM": {
+        "min": {
+          "x": -9.906000137329102,
+          "y": -2.601875010728836,
+          "z": -8.693079948425293
+        },
+        "max": {
+          "x": 9.906000137329102,
+          "y": 1.5089762210845947,
+          "z": 10.207568176230462
+        }
+      },
+      "renderMs": 634
+    }
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "task": "t11 final delivery integration",
+  "generatedAt": "2026-12-30T09:37:28+08:00",
+  "finalReview": {
+    "task": "t16",
+    "round": 3,
+    "verdict": "pass",
+    "report": "docs/review-report.md",
+    "must": {
+      "pass": 30,
+      "partialBrowserOnlyUnverified": 19,
+      "fail": 0
+    },
+    "should": {
+      "pass": 3
+    }
+  },
+  "verification": {
+    "environment": {
+      "os": "Windows x64",
+      "node": "v22.20.0",
+      "npm": "10.9.3",
+      "sandbox": "DSH workspace-write"
+    },
+    "build": {
+      "command": "npm run build",
+      "exitCode": 0,
+      "builtInSeconds": 3.29,
+      "jsArtifact": "dist/assets/index-DJUxiCVB.js",
+      "jsMinDisplay": "1,023.93 kB",
+      "jsGzipDisplay": "303.77 kB",
+      "cssArtifact": "dist/assets/index-CdcCrn8l.css",
+      "cssMinDisplay": "501.82 kB",
+      "cssGzipDisplay": "182.68 kB",
+      "warning": "Vite >500 kB chunk advisory only"
+    },
+    "vitest": {
+      "command": "npx vitest run --reporter=dot",
+      "exitCode": 0,
+      "testFiles": 40,
+      "tests": 315,
+      "durationSeconds": 16.29,
+      "uiTestFiles": 16,
+      "uiTests": 115
+    },
+    "smoke": {
+      "command": "npx vitest run tests/smoke --reporter=dot",
+      "exitCode": 0,
+      "testFiles": 4,
+      "tests": 26,
+      "durationSeconds": 3.45
+    },
+    "playwrightList": {
+      "command": "npx playwright test --list",
+      "exitCode": 0,
+      "tests": 8,
+      "files": 6
+    },
+    "playwrightRun": {
+      "command": "npx playwright test",
+      "executedInT11": false,
+      "status": "blocked-unverified",
+      "observedExitCode": 1,
+      "observedError": "Error: spawn EPERM",
+      "observedFrom": "t16 independent review (docs/review-report.md); no browser run in t11",
+      "claim": "No E2E pass and no browser screenshot pass are claimed."
+    },
+    "previewHttp": {
+      "command": "npm run preview -- --host 127.0.0.1 --port 4173 --strictPort + Invoke-WebRequest http://127.0.0.1:4173/",
+      "httpStatus": 200,
+      "rootDivPresent": true,
+      "titleContainsRange02": true,
+      "moduleScriptCount": 1,
+      "previewListenersAfterCleanup": 0
+    },
+    "linkCheck": {
+      "markdownFiles": 23,
+      "localLinks": 444,
+      "anchorLinksChecked": 3,
+      "brokenLinks": 0,
+      "brokenAnchors": 0,
+      "checkedAt": "2026-12-30"
+    }
+  },
+  "evidenceInventory": {
+    "pngTotal": 12,
+    "modelCpuRenders": 12,
+    "integrationPng": 0,
+    "uiShellPng": 0,
+    "verificationPng": 0,
+    "browserScreenshotsCaptured": false,
+    "note": "12 PNGs are CPU software-raster geometry renders (t12), not browser WebGL screenshots; no environment/HUD."
+  },
+  "implementationCodeChangedInT11": false,
+  "deliverables": [
+    "README.md",
+    "docs/index.md",
+    "docs/final-report.md",
+    "docs/traceability.md",
+    "docs/release-notes.md",
+    "docs/evidence/final/README.md",
+    "docs/evidence/final/final-results.json"
+  ],
+  "links": {
+    "review": "docs/review-report.md",
+    "traceability": "docs/traceability.md",
+    "captureBlocker": "docs/evidence/integration/CAPTURE_BLOCKED.md",
+    "testResults": "docs/evidence/integration/TEST_RESULTS.md"
+  }
+}

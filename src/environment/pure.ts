@@ -1,0 +1,343 @@
+// src/environment/pure.ts
+// Deterministic, renderer-free atmosphere / cloud-field helpers for the RANGE-02 environment lane.
+// Everything here is a pure function of its arguments (no THREE, no DOM, no Math.random, no clock).
+import type { QualityTier } from '../shared/contracts';
+import { clamp } from '../shared/math';
+import { hashInt2 } from '../shared/prng';
+
+// ---------------------------------------------------------------------------
+// Sky sample (contract: docs/contracts.md section E)
+// ---------------------------------------------------------------------------
+export interface SkySample {
+  zenithHex: string;            // '#rrggbb' sRGB
+  horizonHex: string;           // '#rrggbb' sRGB
+  hazeDensity: number;          // >= 0 extinction proxy (1/m, Beer-Lambert style)
+  sunLightIntensity: number;    // > 0
+  sunLightColorHex: string;     // '#rrggbb' sRGB
+  hemiIntensity: number;        // >= 0
+  starVisibility: number;       // 0..1
+  skyOpticalDepthScale: number; // decreases with altitude (relative to sea level)
+}
+
+/** Earth radius used for the horizon dip and the far-terrain curvature drop. */
+export const EARTH_RADIUS_M = 6_371_000;
+/** Fixed solar azimuth (radians from +X toward +Z). Only elevation is user-controlled. */
+export const SUN_AZIMUTH_RAD = 0.62;
+/** Curvature drop only starts beyond this horizontal distance from the camera proxy. */
+export const CURVATURE_START_M = 25_000;
+/** Altitude scale of the exponential optical-depth proxy (m). */
+export const SCALE_HEIGHT_M = 8_500;
+/** Sea-level haze extinction coefficient (1/m). */
+export const HAZE_BASE_EXTINCTION = 3.0e-5;
+/** In-cloud extinction added on top of haze at inCloudFactor = 1 (1/m). */
+export const IN_CLOUD_EXTINCTION = 0.014;
+
+export type Rgb = readonly [number, number, number];
+
+export function clamp01(x: number): number {
+  return clamp(x, 0, 1);
+}
+
+export function smoothstep(a: number, b: number, x: number): number {
+  if (a === b) return x < a ? 0 : 1;
+  const u = clamp((x - a) / (b - a), 0, 1);
+  return u * u * (3 - 2 * u);
+}
+
+export function parseHex(hex: string): Rgb {
+  const h = hex.startsWith('#') ? hex.slice(1) : hex;
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+  if (!Number.isFinite(n)) return [0, 0, 0];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+export function toHex(rgb: Rgb): string {
+  const c = (v: number): string => clamp(Math.round(v * 255), 0, 255).toString(16).padStart(2, '0');
+  return '#' + c(rgb[0]) + c(rgb[1]) + c(rgb[2]);
+}
+
+export function mixHex(a: string, b: string, t: number): string {
+  const ca = parseHex(a);
+  const cb = parseHex(b);
+  const u = clamp01(t);
+  return toHex([ca[0] + (cb[0] - ca[0]) * u, ca[1] + (cb[1] - ca[1]) * u, ca[2] + (cb[2] - ca[2]) * u]);
+}
+
+/** Direction from the world origin toward the sun (unit vector, +Y up, +X east, -Z north). */
+export function sunDirection(sunElevationDeg: number): { x: number; y: number; z: number } {
+  const el = (clamp(sunElevationDeg, -4, 75) * Math.PI) / 180;
+  const ce = Math.cos(el);
+  return { x: ce * Math.cos(SUN_AZIMUTH_RAD), y: Math.sin(el), z: ce * Math.sin(SUN_AZIMUTH_RAD) };
+}
+
+/** Apparent horizon dip below the horizontal for an eye at altitudeM (radians). */
+export function horizonDipRad(altitudeM: number): number {
+  const h = Math.max(0, altitudeM);
+  return Math.acos(EARTH_RADIUS_M / (EARTH_RADIUS_M + h));
+}
+
+/** Curvature sink (metres, >= 0) applied to far terrain vertices; zero within CURVATURE_START_M. */
+export function curvatureDropM(distanceFromCameraProxyM: number): number {
+  const d = Math.max(0, distanceFromCameraProxyM - CURVATURE_START_M);
+  return (d * d) / (2 * EARTH_RADIUS_M);
+}
+
+/**
+ * Altitude- and sun-dependent sky / haze / light sample. Pure and deterministic.
+ * Physical motivation (documented in docs/environment-notes.md): Rayleigh optical depth decays
+ * exponentially with height (scale height 8.5 km); a night -> civil twilight -> day palette is
+ * blended by solar elevation; stars appear at night and faintly above 12-22 km.
+ */
+export function computeSkySample(altitudeM: number, sunElevationDeg: number, quality: QualityTier): SkySample {
+  const alt = clamp(Number.isFinite(altitudeM) ? altitudeM : 0, 0, 32000);
+  const sunEl = clamp(Number.isFinite(sunElevationDeg) ? sunElevationDeg : 20, -4, 75);
+  const opticalDepth = Math.exp(-alt / SCALE_HEIGHT_M);
+  const altF = smoothstep(0, 20000, alt);
+
+  // --- palette keyframes (sRGB hex) ------------------------------------------------
+  const nightZenith = '#050912';
+  const nightHorizon = '#0E1726';
+  const duskZenith = mixHex('#1A2547', '#0C1730', altF);
+  const duskHorizon = mixHex('#E58A52', '#D8A47C', altF);
+  const dayZenith = mixHex('#2A5F9E', '#0B2350', altF);
+  const dayHorizon = mixHex('#B9D3E8', '#8FB2D6', altF);
+
+  const toDusk = smoothstep(-4, 0.5, sunEl);
+  const toDay = smoothstep(2.0, 16.0, sunEl);
+
+  let zenith = mixHex(nightZenith, duskZenith, toDusk);
+  zenith = mixHex(zenith, dayZenith, toDay);
+  let horizon = mixHex(nightHorizon, duskHorizon, toDusk);
+  horizon = mixHex(horizon, dayHorizon, toDay);
+
+  // --- haze (extinction 1/m) -------------------------------------------------------
+  const tierHaze = quality === 'low' ? 1.08 : quality === 'medium' ? 1.03 : 1.0;
+  const hazeDensity = HAZE_BASE_EXTINCTION * opticalDepth * (1.0 + 0.3 * (1 - toDay)) * tierHaze;
+
+  // --- sun light -------------------------------------------------------------------
+  const sunBase = smoothstep(-4, 18, sunEl);
+  const highBoost = 0.92 + 0.12 * (1 - opticalDepth);
+  const sunLightIntensity = (0.04 + 3.0 * Math.pow(sunBase, 1.2)) * highBoost;
+  let sunLightColor = mixHex('#FFF7EC', '#FFB36B', 1 - smoothstep(0, 20, sunEl));
+  sunLightColor = mixHex(sunLightColor, '#8CA0C8', 1 - smoothstep(-4, 0, sunEl));
+
+  // --- hemisphere sky light ----------------------------------------------------------
+  const hemiIntensity = (0.1 + 0.95 * smoothstep(-4, 20, sunEl) + 0.1 * (1 - opticalDepth)) * 1.0;
+
+  // --- stars -------------------------------------------------------------------------
+  const nightStars = 1 - smoothstep(-4, 3, sunEl);
+  const altStars = smoothstep(12000, 22000, alt) * 0.35 * (1 - 0.6 * smoothstep(20, 60, sunEl));
+  const starVisibility = clamp(Math.max(nightStars, altStars), 0, 1);
+
+  return {
+    zenithHex: zenith,
+    horizonHex: horizon,
+    hazeDensity,
+    sunLightIntensity,
+    sunLightColorHex: sunLightColor,
+    hemiIntensity,
+    starVisibility,
+    skyOpticalDepthScale: opticalDepth,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Procedural cloud field: discrete ellipsoidal clusters on jittered grids.
+// The same cluster list drives the analytic density (in-cloud factor), the billboard
+// placement and the CPU-baked cloud-shadow texture.
+// ---------------------------------------------------------------------------
+export interface CloudLayerSpec {
+  readonly id: 'low' | 'mid' | 'high';
+  readonly altitudeM: number;
+  readonly halfThicknessM: number;
+  readonly cellM: number;
+  readonly coverage: number;
+  readonly radiusMinM: number;
+  readonly radiusMaxM: number;
+  readonly driftX: number;
+  readonly driftZ: number;
+  /** Core density of a cluster (0..1). */
+  readonly strength: number;
+  /** How strongly this layer darkens the ground (shadow pass weight). */
+  readonly shadowWeight: number;
+  /** Puffs emitted per cluster at high quality. */
+  readonly puffs: number;
+  /** Opacity multiplier for its billboards. */
+  readonly opacity: number;
+  /** View distance (m) at high quality. */
+  readonly viewRadiusM: number;
+}
+
+/** Low: cumulus / stratus (1.2-3.5 km), mid: altocumulus sheets (4.5-6.5 km), high: cirrus (9-11 km). */
+export const CLOUD_LAYERS: readonly CloudLayerSpec[] = [
+  {
+    id: 'low', altitudeM: 2300, halfThicknessM: 1050, cellM: 9000, coverage: 0.5,
+    radiusMinM: 2200, radiusMaxM: 4200, driftX: 7, driftZ: -3,
+    strength: 0.9, shadowWeight: 0.85, puffs: 9, opacity: 0.92, viewRadiusM: 52000,
+  },
+  {
+    id: 'mid', altitudeM: 5500, halfThicknessM: 720, cellM: 14000, coverage: 0.42,
+    radiusMinM: 4200, radiusMaxM: 7800, driftX: 11, driftZ: -5,
+    strength: 0.74, shadowWeight: 0.45, puffs: 6, opacity: 0.72, viewRadiusM: 72000,
+  },
+  {
+    id: 'high', altitudeM: 10000, halfThicknessM: 440, cellM: 26000, coverage: 0.42,
+    radiusMinM: 7000, radiusMaxM: 13000, driftX: 16, driftZ: -8,
+    strength: 0.62, shadowWeight: 0.14, puffs: 4, opacity: 0.5, viewRadiusM: 98000,
+  },
+];
+
+export interface CloudCluster {
+  layer: number;
+  ix: number;
+  iz: number;
+  /** Base (time = 0) centre in world metres. Add layer drift * time for the live centre. */
+  x: number;
+  z: number;
+  radiusM: number;
+  thicknessM: number;
+  strength: number;
+}
+
+/** Deterministic cluster for cell (ix, iz) at time 0; null when the cell is clear. */
+export function cloudClusterAt(layerIndex: number, ix: number, iz: number, seed: number): CloudCluster | null {
+  const layer = CLOUD_LAYERS[layerIndex];
+  if (!layer) return null;
+  const s = (seed | 0) + layerIndex * 7919;
+  const presence = hashInt2(ix, iz, s + 401);
+  if (presence >= layer.coverage) return null;
+  const h2 = hashInt2(ix, iz, s + 402);
+  const h3 = hashInt2(ix, iz, s + 403);
+  const h4 = hashInt2(ix, iz, s + 404);
+  const h5 = hashInt2(ix, iz, s + 405);
+  const h6 = hashInt2(ix, iz, s + 406);
+  return {
+    layer: layerIndex,
+    ix,
+    iz,
+    x: (ix + 0.18 + 0.64 * h2) * layer.cellM,
+    z: (iz + 0.18 + 0.64 * h3) * layer.cellM,
+    radiusM: layer.radiusMinM + (layer.radiusMaxM - layer.radiusMinM) * h4,
+    thicknessM: layer.halfThicknessM * (0.68 + 0.64 * h5),
+    strength: layer.strength * (0.74 + 0.26 * h6),
+  };
+}
+
+/** World-space cluster centre at timeSimS (base centre + deterministic layer drift). */
+export function cloudClusterCenterAtTime(c: CloudCluster, timeSimS: number): { x: number; z: number } {
+  const layer = CLOUD_LAYERS[c.layer];
+  return { x: c.x + layer.driftX * timeSimS, z: c.z + layer.driftZ * timeSimS };
+}
+
+/** Value noise in [0,1] on a 2D integer lattice (quintic interpolation, deterministic). */
+export function valueNoise2(x: number, z: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  let fx = x - ix;
+  let fz = z - iz;
+  fx = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+  fz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+  const a = hashInt2(ix, iz, seed);
+  const b = hashInt2(ix + 1, iz, seed);
+  const c = hashInt2(ix, iz + 1, seed);
+  const d = hashInt2(ix + 1, iz + 1, seed);
+  const lo = a + (b - a) * fx;
+  const hi = c + (d - c) * fx;
+  return lo + (hi - lo) * fz;
+}
+
+function layerDensityAt(layerIndex: number, x: number, y: number, z: number, timeSimS: number, seed: number): number {
+  const layer = CLOUD_LAYERS[layerIndex];
+  const t = Number.isFinite(timeSimS) ? timeSimS : 0;
+  const bx = x - layer.driftX * t;
+  const bz = z - layer.driftZ * t;
+  const ix0 = Math.floor(bx / layer.cellM);
+  const iz0 = Math.floor(bz / layer.cellM);
+  let best = 0;
+  for (let dz = -1; dz <= 1; dz += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      const c = cloudClusterAt(layerIndex, ix0 + dx, iz0 + dz, seed);
+      if (!c) continue;
+      const nx = (bx - c.x) / c.radiusM;
+      const nz = (bz - c.z) / c.radiusM;
+      const ny = (y - layer.altitudeM) / c.thicknessM;
+      const q = nx * nx + nz * nz + ny * ny;
+      if (q >= 1.21) continue;
+      const r = Math.sqrt(q);
+      // Lumpy boundary: low-frequency value noise perturbs the radial distance.
+      const lump = (valueNoise2(bx / (c.radiusM * 0.6) + 13.7, bz / (c.radiusM * 0.6) - 7.3, seed + 91 + layerIndex * 131) - 0.5) * 0.38;
+      const rr = clamp(r + lump * (1 - 0.6 * Math.abs(ny)), 0, 1.3);
+      const d = (1 - smoothstep(0.32, 1.0, rr)) * c.strength;
+      if (d > best) best = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * Analytic cloud density (0..1) at a world point. The three ellipsoidal cluster layers are
+ * combined with saturating union; each layer drifts by its documented deterministic wind.
+ */
+export function sampleCloudDensityWorld(x: number, y: number, z: number, timeSimS: number, seed: number): number {
+  const px = Number.isFinite(x) ? x : 0;
+  const py = Number.isFinite(y) ? y : 0;
+  const pz = Number.isFinite(z) ? z : 0;
+  let clear = 1;
+  for (let li = 0; li < CLOUD_LAYERS.length; li += 1) {
+    const d = layerDensityAt(li, px, py, pz, timeSimS, seed);
+    if (d > 0) clear *= 1 - clamp01(d);
+  }
+  return clamp01(1 - clear);
+}
+
+/** Maps an analytic cloud density to the 0..1 whiteout / in-cloud factor used by the handle. */
+export function inCloudFactorFromDensity(density: number): number {
+  return smoothstep(0.18, 0.65, density);
+}
+
+/** All clusters of one layer whose (drifted) footprint can touch the query square. */
+export function cloudClustersInRange(
+  layerIndex: number, centerXWorld: number, centerZWorld: number, halfExtentM: number,
+  seed: number, timeSimS: number,
+): CloudCluster[] {
+  const layer = CLOUD_LAYERS[layerIndex];
+  if (!layer) return [];
+  const t = Number.isFinite(timeSimS) ? timeSimS : 0;
+  const bx = centerXWorld - layer.driftX * t;
+  const bz = centerZWorld - layer.driftZ * t;
+  const ix0 = Math.floor((bx - halfExtentM) / layer.cellM);
+  const ix1 = Math.floor((bx + halfExtentM) / layer.cellM);
+  const iz0 = Math.floor((bz - halfExtentM) / layer.cellM);
+  const iz1 = Math.floor((bz + halfExtentM) / layer.cellM);
+  const out: CloudCluster[] = [];
+  for (let iz = iz0; iz <= iz1; iz += 1) {
+    for (let ix = ix0; ix <= ix1; ix += 1) {
+      const c = cloudClusterAt(layerIndex, ix, iz, seed);
+      if (!c) continue;
+      const reach = halfExtentM + c.radiusM;
+      if (Math.abs(c.x - bx) <= reach && Math.abs(c.z - bz) <= reach) out.push(c);
+    }
+  }
+  return out;
+}
+
+/**
+ * Cloud shadow proxy (0..1) on a ground point at (x, z): the cloud density sampled at the
+ * sun-ray intersection with each layer's mid altitude. Zero when the sun is below 3.4 deg.
+ */
+export function sampleCloudShadowWorld(x: number, z: number, sunElevationDeg: number, timeSimS: number, seed: number): number {
+  const el = clamp(sunElevationDeg, -4, 75);
+  const dir = sunDirection(el);
+  if (dir.y <= 0.06) return 0;
+  let clear = 1;
+  for (let li = 0; li < CLOUD_LAYERS.length; li += 1) {
+    const layer = CLOUD_LAYERS[li];
+    if (layer.shadowWeight <= 0) continue;
+    const off = layer.altitudeM / dir.y;
+    const sx = x + dir.x * off;
+    const sz = z + dir.z * off;
+    const d = layerDensityAt(li, sx, layer.altitudeM, sz, timeSimS, seed);
+    if (d > 0) clear *= 1 - clamp01(d * layer.shadowWeight);
+  }
+  return clamp01(1 - clear);
+}

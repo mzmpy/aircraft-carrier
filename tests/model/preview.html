@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>J-36 P2 Airframe Preview · RANGE-02</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #7f95a6; font-family: monospace; }
+    #app { position: fixed; inset: 0; }
+    #hud { position: fixed; top: 10px; left: 12px; color: #eef4f6; background: rgba(22,30,36,0.72); padding: 8px 12px; font-size: 12px; line-height: 1.45; pointer-events: none; border-left: 3px solid #d79b3c; }
+    #panel { position: fixed; bottom: 10px; left: 12px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 92vw; }
+    button { background: #1d262d; color: #e6eef2; border: 1px solid #5c707c; padding: 5px 9px; cursor: pointer; font: 11px monospace; }
+    button:hover { border-color: #d79b3c; }
+    body.clean #panel { display: none; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="hud"></div>
+  <div id="panel"></div>
+  <script type="module" src="./preview.ts"></script>
+</body>
+</html>

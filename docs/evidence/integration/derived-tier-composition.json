@@ -1,0 +1,30 @@
+{
+  "status": "derived-static-composition-not-browser-measured",
+  "capturedOn": "2026-12-29",
+  "warnings": [
+    "No live WebGL FPS/draw/triangle measurement is available from this sandbox session.",
+    "Values are summed from lane-authored evidence, exclude shadow-pass overhead and all extra draw calls, and must not be cited as observed integrated frame statistics."
+  ],
+  "sources": {
+    "aircraft": "docs/model-notes.md §5.2 (t12-fixed high/low counts)",
+    "environment": "docs/environment-notes.md §8.2 (Node analytic tier cost run)"
+  },
+  "compositionWithoutShadowPassesOrHelperDraws": {
+    "high": {
+      "aircraftTriangles": 118318,
+      "aircraftDrawCallEstimate": 71,
+      "environmentTriangles": 97370,
+      "environmentDrawCallEstimate": 10,
+      "summedTriangles": 215688,
+      "summedDrawCallEstimate": 81
+    },
+    "low": {
+      "aircraftTriangles": 17112,
+      "aircraftDrawCallEstimate": 42,
+      "environmentTriangles": 33536,
+      "environmentDrawCallEstimate": 9,
+      "summedTriangles": 50648,
+      "summedDrawCallEstimate": 51
+    }
+  }
+}

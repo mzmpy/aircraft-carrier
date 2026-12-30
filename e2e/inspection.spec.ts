@@ -1,0 +1,65 @@
+import { expect, test } from '@playwright/test';
+import { capture, dispatch, expectNoPageErrors, openLab, setRange, state, stopAuto } from './helpers';
+
+test('airframe inspection: orbit, zoom, hotspot picking, gear/canopy/surface presets and reset', async ({ page }) => {
+  const errors = await openLab(page);
+  await stopAuto(page);
+  await page.getByTestId('mode-inspect').click();
+  await expect.poll(async () => (await state(page)).mode).toBe('inspect');
+  const s = await state(page);
+  expect(s.cameraMode).toBe('orbit');
+  expect(s.paused).toBe(true);
+  const t0 = await page.evaluate(() => window.__J36_TEST__!.getFlightState()!.timeSimS);
+  await page.evaluate(() => window.__J36_TEST__!.stepSimulation(5));
+  expect(await page.evaluate(() => window.__J36_TEST__!.getFlightState()!.timeSimS)).toBe(t0);
+
+  const hotspot = page.locator('[data-testid^="hotspot-"]').first();
+  await expect(hotspot).toBeVisible({ timeout: 30_000 });
+  await hotspot.click();
+  await expect.poll(async () => (await state(page)).inspection.selectedPartId).not.toBeNull();
+  const selected = (await state(page)).inspection.selectedPartId as string;
+  await expect(page.getByTestId(`part-option-${selected}`)).toHaveAttribute('aria-pressed', 'true');
+
+  const p0 = await page.evaluate((id) => window.__J36_TEST__!.projectPart(id as import('../src/shared/contracts').AirframePartId), selected);
+  const box = await page.locator('.stage-clear').boundingBox();
+  expect(box).not.toBeNull();
+  const dragX = box!.x + Math.min(180, box!.width * 0.25);
+  const dragY = box!.y + box!.height * 0.72;
+  await page.mouse.move(dragX, dragY);
+  await page.mouse.down();
+  await page.mouse.move(dragX + 85, dragY - 28, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const p1 = await page.evaluate((id) => window.__J36_TEST__!.projectPart(id as import('../src/shared/contracts').AirframePartId), selected);
+  expect(p1).not.toBeNull();
+  expect(Math.hypot((p1?.x ?? 0) - (p0?.x ?? 0), (p1?.y ?? 0) - (p0?.y ?? 0))).toBeGreaterThan(0.5);
+  const beforeZoom = await page.evaluate(() => window.__J36_TEST__!.projectPart('canopy'));
+  await page.mouse.move(box!.x + box!.width * 0.7, box!.y + box!.height * 0.65);
+  await page.mouse.wheel(0, -600);
+  await page.waitForTimeout(120);
+  const afterZoom = await page.evaluate(() => window.__J36_TEST__!.projectPart('canopy'));
+  expect(afterZoom).not.toBeNull();
+  expect(beforeZoom).not.toBeNull();
+
+  await page.getByTestId('gear-slider').scrollIntoViewIfNeeded();
+  await setRange(page, 'gear-slider', 25);
+  await expect.poll(async () => (await state(page)).inspection.gearOverride01).not.toBeNull();
+  await page.getByTestId('canopy-slider').scrollIntoViewIfNeeded();
+  await setRange(page, 'canopy-slider', 60);
+  await expect.poll(async () => (await state(page)).inspection.canopyOpen01).toBeCloseTo(0.6, 2);
+  await page.getByTestId('surface-preset-airbrake').click();
+  expect(Object.values((await state(page)).inspection.surfaceOverridesDeg).some((v) => Math.abs(v) > 1)).toBe(true);
+  await page.getByTestId('tvc-pitch-slider').scrollIntoViewIfNeeded();
+  await setRange(page, 'tvc-pitch-slider', 4);
+  await expect.poll(async () => (await state(page)).inspection.tvcPitchOverrideDeg).not.toBeNull();
+  await capture(page, 'desktop-inspection');
+  await page.getByTestId('inspection-rig-reset').click();
+  await expect.poll(async () => (await state(page)).inspection.gearOverride01).toBeNull();
+  await expect.poll(async () => (await state(page)).inspection.canopyOpen01).toBeNull();
+  await page.getByTestId('hotspots-toggle').click();
+  await expect(page.locator('[data-testid^="hotspot-"]')).toHaveCount(0);
+  await page.getByTestId('hotspots-toggle').click();
+  await dispatch(page, { type: 'SET_MODE', mode: 'attract' });
+  await expect.poll(async () => (await state(page)).mode).toBe('attract');
+  await expectNoPageErrors(errors);
+});

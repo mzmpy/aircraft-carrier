@@ -1,0 +1,92 @@
+{
+  "generatedAt": "2026-12-29T14:12+08:00",
+  "environment": {
+    "node": "v22.20.0",
+    "platform": "win32 x64",
+    "measurement": "Node CPU-side performance.now(); no browser/WebGL available in this sandbox",
+    "seed": 20251028,
+    "camera": "camera world (0, 3000, z) moving north (-Z) at 3 m per frame; aircraft 60 m ahead; 120 measured frames after 6 warm-up frames; all flags on; default wind config (turbulence 0.15); sun 26 deg; time starts ~10 s"
+  },
+  "statsDefinition": {
+    "triangles": "sky dome (2208) + terrain top+skirt index triangles + ocean disc (64) + 2 * active cloud billboards; excludes shadow pass, PMREM bake, airflow LineSegments (lines) and app/model geometry",
+    "drawCallEstimate": "1 sky + (1 + 4 terrain rings) + 1 ocean + active cloud layers + (airflow active ? 1 : 0); excludes shadow pass, PMREM and app/model draws",
+    "cloudBillboards": "active instanced cloud puff count within tier view radius at the sampled camera state (varies with camera position/time); 0 when clouds flag off",
+    "cloudLayers": "active altitude layers: 3 on high/medium, 2 on low (low+high); 0 when clouds flag off"
+  },
+  "tiers": [
+    {
+      "quality": "high",
+      "createMs": 71.9,
+      "avgUpdateMs": 0.773,
+      "p95UpdateMs": 2.307,
+      "maxUpdateMs": 4.777,
+      "triangles": 97370,
+      "drawCallEstimate": 10,
+      "cloudLayers": 3,
+      "cloudBillboards": 1085,
+      "airflowStreaks": 1600,
+      "envMaxTriangles": 450000,
+      "envMaxDrawCalls": 65
+    },
+    {
+      "quality": "medium",
+      "createMs": 18.6,
+      "avgUpdateMs": 0.455,
+      "p95UpdateMs": 1.026,
+      "maxUpdateMs": 5.444,
+      "triangles": 63006,
+      "drawCallEstimate": 10,
+      "cloudLayers": 3,
+      "cloudBillboards": 495,
+      "airflowStreaks": 900,
+      "envMaxTriangles": 240000,
+      "envMaxDrawCalls": 45
+    },
+    {
+      "quality": "low",
+      "createMs": 11.2,
+      "avgUpdateMs": 0.161,
+      "p95UpdateMs": 0.357,
+      "maxUpdateMs": 1.579,
+      "triangles": 33536,
+      "drawCallEstimate": 9,
+      "cloudLayers": 2,
+      "cloudBillboards": 160,
+      "airflowStreaks": 400,
+      "envMaxTriangles": 120000,
+      "envMaxDrawCalls": 30
+    }
+  ],
+  "triangleBreakdown": {
+    "skyDome": 2208,
+    "oceanDisc": 64,
+    "terrainHigh": {
+      "total": 92928,
+      "ring0": 52480,
+      "ring1": 19200,
+      "ring2": 19200,
+      "ring3": 2048,
+      "note": "ring0/1/2 include outer skirts (1280/768/768 tris); ring3 has no skirt"
+    },
+    "terrainMedium": {
+      "total": 59744
+    },
+    "terrainLow": {
+      "total": 30944
+    },
+    "cloudsHigh": 2170,
+    "cloudsMedium": 990,
+    "cloudsLow": 320
+  },
+  "notMeasured": [
+    "GPU frame time / fps (no browser or WebGL context available in the sandbox)",
+    "real renderer.info.render.calls/triangles (includes shadow pass and app/model draws)",
+    "PMREM rebake cost and cloud-shadow bake cost were not timed separately",
+    "screenshots (headless Chrome/Edge blocked by mojo named-pipe denial; CUA Edge approval timed out)"
+  ],
+  "howToReproduce": {
+    "tests": "npx vitest run tests/env",
+    "measurement": "Temporary vitest test constructing createEnvironment per tier with a mock renderer, 6 warm-up + 120 timed update() calls, reporting getStats() and performance.now() deltas (see docs/environment-notes.md section 8.2).",
+    "preview": "npm run dev -> http://127.0.0.1:5173/env/preview.html?scenario=chase&quality=high&still=1"
+  }
+}
