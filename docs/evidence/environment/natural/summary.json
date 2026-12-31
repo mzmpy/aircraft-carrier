@@ -1,0 +1,95 @@
+{
+  "generatedAt": "2026-12-31T04:07:49.153Z",
+  "note": "WebGL2 via Microsoft Edge headless with SwiftShader (CPU software rasterizer). Timings are software render + readPixels round-trip on 1024x640 after warm-up; NOT hardware GPU frame times or hardware FPS.",
+  "glslHeightCheck": {
+    "samples": 65536,
+    "maxAbsErrorM": 0.06744807673544528,
+    "meanAbsErrorM": 0.0013489518721498952,
+    "glError": 0,
+    "webglRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "glVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "abba": [
+    {
+      "scenario": "lake",
+      "baselineMs": 73.6499999910593,
+      "currentMs": 111.9500000178814,
+      "ratio": 1.5200271558923488,
+      "callsBefore": 9,
+      "callsAfter": 9,
+      "trianglesBefore": 97370,
+      "trianglesAfter": 97370,
+      "glError": 0,
+      "appErrors": 0
+    },
+    {
+      "scenario": "salt-close",
+      "baselineMs": 64.67499999701977,
+      "currentMs": 101.72499999403954,
+      "ratio": 1.5728643215883578,
+      "callsBefore": 6,
+      "callsAfter": 6,
+      "trianglesBefore": 95200,
+      "trianglesAfter": 95200,
+      "glError": 0,
+      "appErrors": 0
+    },
+    {
+      "scenario": "coast-west",
+      "baselineMs": 80.57500000298023,
+      "currentMs": 119.75000001490116,
+      "ratio": 1.486192988029438,
+      "callsBefore": 9,
+      "callsAfter": 9,
+      "trianglesBefore": 97430,
+      "trianglesAfter": 97430,
+      "glError": 0,
+      "appErrors": 0
+    },
+    {
+      "scenario": "clouds-side",
+      "baselineMs": 67.70000000298023,
+      "currentMs": 89.59999999403954,
+      "ratio": 1.323485967357389,
+      "callsBefore": 9,
+      "callsAfter": 9,
+      "trianglesBefore": 97362,
+      "trianglesAfter": 97362,
+      "glError": 0,
+      "appErrors": 0
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "natural/salt-close.png",
+      "width": 1280,
+      "height": 800,
+      "bytes": 376132
+    },
+    {
+      "file": "natural/coast-west.png",
+      "width": 1280,
+      "height": 800,
+      "bytes": 648619
+    },
+    {
+      "file": "natural/coast-high.png",
+      "width": 1280,
+      "height": 800,
+      "bytes": 715696
+    },
+    {
+      "file": "natural/clouds-side.png",
+      "width": 1280,
+      "height": 800,
+      "bytes": 366497
+    },
+    {
+      "file": "natural/twilight.png",
+      "width": 1280,
+      "height": 800,
+      "bytes": 251395
+    }
+  ],
+  "consoleErrors": []
+}

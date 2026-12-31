@@ -21,6 +21,16 @@ export interface EnvUniforms {
   uShadowCenter: { value: THREE.Vector2 };
   uShadowSize: { value: number };
   uShadowMap: { value: THREE.Texture };
+  /** World-space render-origin offset (world = render + uRenderOrigin). */
+  uRenderOrigin: { value: THREE.Vector3 };
+  /** Terrain generator integer seed (shared with sampleTerrainHeightM). */
+  uSeed: { value: number };
+  /** Quality-tier fragment detail scale (QUALITY_TIER_SPECS.cloudDetailScale). */
+  uDetailScale: { value: number };
+  /** Wind-adjusted water wave slope multiplier. */
+  uWaveSlopeScale: { value: number };
+  /** 1 when visible cloud billboards are enabled, 0 when clouds are toggled off. */
+  uCloudsVisible: { value: number };
 }
 
 export function createEnvUniforms(): EnvUniforms {
@@ -42,5 +52,10 @@ export function createEnvUniforms(): EnvUniforms {
     uShadowCenter: { value: new THREE.Vector2(0, 0) },
     uShadowSize: { value: 110000 },
     uShadowMap: { value: new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1) },
+    uRenderOrigin: { value: new THREE.Vector3(0, 0, 0) },
+    uSeed: { value: 0 },
+    uDetailScale: { value: 1 },
+    uWaveSlopeScale: { value: 1.15 },
+    uCloudsVisible: { value: 1 },
   };
 }

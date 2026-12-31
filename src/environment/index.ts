@@ -25,3 +25,5 @@ export type { SkySample, CloudLayerSpec, CloudCluster } from './pure';
 export { CLOUD_TIERS } from './clouds';
 export { TERRAIN_TIERS } from './terrain';
 export { AIRFLOW_MAX_STREAKS, AIRFLOW_BOX_HALF } from './airflow';
+export { ENV_VISUAL_TUNING } from './visualTuning';
+export type { EnvironmentVisualTuning } from './visualTuning';

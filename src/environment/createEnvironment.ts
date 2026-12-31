@@ -22,6 +22,7 @@ import { SkySystem } from './sky';
 import { TerrainSystem } from './terrain';
 import { createEnvUniforms, type EnvUniforms } from './uniforms';
 import { WaterSystem } from './water';
+import { ENV_VISUAL_TUNING } from './visualTuning';
 
 /** Fixed by contract (docs/contracts.md section E). */
 export const TERRAIN_PROCEDURAL_LABEL = '程序化地形 · 非真实地理';
@@ -106,6 +107,8 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
   scene.add(root);
 
   const shared: EnvUniforms = createEnvUniforms();
+  shared.uSeed.value = seed;
+  shared.uDetailScale.value = QUALITY_TIER_SPECS[qualityCurrent].cloudDetailScale;
   const fallbackShadowTexture = shared.uShadowMap.value as THREE.DataTexture;
 
   let sky = new SkySystem({ renderer, scene, shared, quality: qualityCurrent });
@@ -225,6 +228,12 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
     shared.uSkyColor.value.copy(shared.uZenith.value).lerp(shared.uHorizon.value, 0.5);
     shared.uGroundColor.value.copy(shared.uHazeColor.value).multiplyScalar(0.42);
     shared.uCloudFogColor.value.set(cloudFogHex(sunEl));
+    shared.uRenderOrigin.value.set(origin.x, origin.y, origin.z);
+    shared.uDetailScale.value = spec.cloudDetailScale;
+    shared.uCloudsVisible.value = flags.clouds ? 1 : 0;
+    const windSpeed = Math.hypot(wind.velocityWorldMps.x, wind.velocityWorldMps.z);
+    shared.uWaveSlopeScale.value = ENV_VISUAL_TUNING.water.waveSlopeScale
+      * clamp(0.72 + windSpeed * ENV_VISUAL_TUNING.water.windSlopeGain, 0.7, 1.6);
 
     // --- in-cloud factor at the camera (same analytic field as the billboard clusters) -----
     const density = flags.clouds
@@ -244,7 +253,7 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
     water.update(camRender.x, camRender.z);
     clouds.update(
       camWorld.x, camWorld.z, origin.x, origin.z, timeSimS, timeReset,
-      flags.clouds, flags.cloudShadows, spec.cloudShadowsEnabled, sunEl,
+      flags.clouds, flags.cloudShadows, spec.cloudShadowsEnabled, sunEl, camWorld.y,
     );
     const sunDisk = clamp((sunEl + 1.5) / 2.0, 0, 1);
     sky.update(

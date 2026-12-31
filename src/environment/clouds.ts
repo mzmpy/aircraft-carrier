@@ -10,6 +10,7 @@ import {
 } from './pure';
 import { CLOUD_FRAGMENT, CLOUD_VERTEX } from './shaders';
 import type { EnvUniforms } from './uniforms';
+import { ENV_VISUAL_TUNING } from './visualTuning';
 
 export interface CloudTierSpec {
   /** Active altitude layers, ordered low -> high. Low tier drops the mid layer (2 layers). */
@@ -31,6 +32,7 @@ interface PuffRecord {
   bx: number; by: number; bz: number;
   sx: number; sy: number;
   seed: number; puff: number;
+  density: number;
 }
 
 interface LayerRuntime {
@@ -56,15 +58,18 @@ const QUAD_INDEX = new Uint16Array([0, 1, 2, 0, 2, 3]);
 
 function makeCloudMaterial(shared: EnvUniforms, layerIndex: number, opacity: number, maxDist: number): THREE.ShaderMaterial {
   const layer = CLOUD_LAYERS[layerIndex];
-  const tint = layer.id === 'high' ? new THREE.Color(0.92, 0.95, 1.0)
-    : layer.id === 'mid' ? new THREE.Color(1.0, 0.985, 0.96)
-      : new THREE.Color(1.0, 0.99, 0.97);
+  const tint = layer.id === 'high' ? new THREE.Color(0.96, 0.97, 1.0)
+    : layer.id === 'mid' ? new THREE.Color(1.0, 0.99, 0.97)
+      : new THREE.Color(1.0, 0.995, 0.985);
+  const ct = ENV_VISUAL_TUNING.clouds;
   return new THREE.ShaderMaterial({
     vertexShader: CLOUD_VERTEX,
     fragmentShader: CLOUD_FRAGMENT,
     uniforms: {
       uSunDir: shared.uSunDir,
       uSunColor: shared.uSunColor,
+      uSkyColor: shared.uSkyColor,
+      uGroundColor: shared.uGroundColor,
       uHazeColor: shared.uHazeColor,
       uCloudFogColor: shared.uCloudFogColor,
       uSunIntensity: shared.uSunIntensity,
@@ -72,8 +77,15 @@ function makeCloudMaterial(shared: EnvUniforms, layerIndex: number, opacity: num
       uHazeDensity: shared.uHazeDensity,
       uInCloud: shared.uInCloud,
       uTime: shared.uTime,
-      uOpacity: { value: opacity },
+      uDetailScale: shared.uDetailScale,
+      uOpacity: { value: opacity * ct.opacityScale[layerIndex] },
       uMaxDist: { value: maxDist },
+      uNearFadeM: { value: ct.nearFadeMeters[layerIndex] },
+      uSelfShadow: { value: ct.selfShadowStrength },
+      uDensityExtinction: { value: ct.densityExtinction[layerIndex] },
+      uSilverLining: { value: ct.silverLining },
+      uHorizonFusion: { value: ct.horizonFusion },
+      uLayerKind: { value: layerIndex },
       uTint: { value: tint },
       uSeedBase: { value: 11.7 + layerIndex * 23.1 },
     },
@@ -93,8 +105,11 @@ function makeQuadGeometry(capacity: number): THREE.BufferGeometry {
   geo.setIndex(new THREE.BufferAttribute(QUAD_INDEX, 1));
   const seeds = new Float32Array(Math.max(1, capacity));
   const puffs = new Float32Array(Math.max(1, capacity));
+  const densities = new Float32Array(Math.max(1, capacity));
+  densities.fill(1);
   geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
   geo.setAttribute('aPuff', new THREE.InstancedBufferAttribute(puffs, 1));
+  geo.setAttribute('aDensity', new THREE.InstancedBufferAttribute(densities, 1));
   return geo;
 }
 
@@ -116,6 +131,7 @@ export class CloudSystem {
   private shadowRegionM = 0;
   private shadowTexture: THREE.DataTexture | null = null;
   private shadowAccum: Float32Array = new Float32Array(1);
+  private shadowTmp: Float32Array = new Float32Array(1);
   private shadowBytes: Uint8Array = new Uint8Array(4);
   private shadowCenterX = Number.NaN;
   private shadowCenterZ = Number.NaN;
@@ -149,9 +165,11 @@ export class CloudSystem {
       tex.needsUpdate = true;
       this.shadowTexture = tex;
       this.shadowAccum = new Float32Array(1);
+      this.shadowTmp = new Float32Array(1);
       this.shadowBytes = new Uint8Array(4);
     } else {
       this.shadowAccum = new Float32Array(size * size);
+      this.shadowTmp = new Float32Array(size * size);
       this.shadowBytes = new Uint8Array(size * size * 4);
       for (let i = 0; i < size * size; i += 1) this.shadowBytes[i * 4 + 3] = 255;
       const tex = new THREE.DataTexture(this.shadowBytes, size, size, THREE.RGBAFormat);
@@ -179,35 +197,66 @@ export class CloudSystem {
     const dir = sunDirection(sunEl);
     if (dir.y > 0.06) {
       const half = this.shadowRegionM / 2;
+      const horiz = Math.max(1e-4, Math.hypot(dir.x, dir.z));
+      const sux = dir.x / horiz;
+      const suz = dir.z / horiz;
+      // Finite cloud thickness projects longer along the sun azimuth at low elevations.
+      const elong = Math.min(2.1, 1 + 0.32 * (1 / Math.max(dir.y, 0.08) - 1));
       for (const layerIndex of this.spec.layerIndices) {
         const layer = CLOUD_LAYERS[layerIndex];
         if (layer.shadowWeight <= 0) continue;
-        const clusters = cloudClustersInRange(layerIndex, cx, cz, half + layer.radiusMaxM, this.seed, timeSimS);
+        const clusters = cloudClustersInRange(layerIndex, cx, cz, half + layer.radiusMaxM * 2, this.seed, timeSimS);
         const drop = layer.altitudeM / dir.y;
         for (const c of clusters) {
           const wcx = c.x + layer.driftX * timeSimS - dir.x * drop;
           const wcz = c.z + layer.driftZ * timeSimS - dir.z * drop;
           const u = ((wcx - cx) / this.shadowRegionM + 0.5) * size;
           const v = ((wcz - cz) / this.shadowRegionM + 0.5) * size;
-          const rpx = (c.radiusM / this.shadowRegionM) * size;
+          const rpx = (c.radiusM * 0.86 / this.shadowRegionM) * size;
           if (rpx <= 0.01) continue;
-          const col0 = Math.max(0, Math.floor(u - rpx));
-          const col1 = Math.min(size - 1, Math.ceil(u + rpx));
-          const row0 = Math.max(0, Math.floor(v - rpx));
-          const row1 = Math.min(size - 1, Math.ceil(v + rpx));
-          const weight = c.strength * layer.shadowWeight;
+          const rAlong = rpx * elong;
+          const rAcross = rpx / Math.sqrt(elong);
+          const rBound = Math.max(rAlong, rAcross);
+          const col0 = Math.max(0, Math.floor(u - rBound));
+          const col1 = Math.min(size - 1, Math.ceil(u + rBound));
+          const row0 = Math.max(0, Math.floor(v - rBound));
+          const row1 = Math.min(size - 1, Math.ceil(v + rBound));
+          const weight = c.strength * layer.shadowWeight * 0.86;
           for (let row = row0; row <= row1; row += 1) {
-            const nz = (row + 0.5 - v) / rpx;
+            const dz = row + 0.5 - v;
             for (let col = col0; col <= col1; col += 1) {
-              const nx = (col + 0.5 - u) / rpx;
-              const q = nx * nx + nz * nz;
+              const dx = col + 0.5 - u;
+              const a = (dx * sux + dz * suz) / rAlong;
+              const b = (-dx * suz + dz * sux) / rAcross;
+              const q = a * a + b * b;
               if (q >= 1) continue;
-              const d = (1 - smoothstep(0.32, 1.0, Math.sqrt(q))) * weight;
+              // Wide soft penumbra instead of hard-edged ellipses on the ground.
+              const d = Math.pow(1 - smoothstep(0.06, 1.0, Math.sqrt(q)), 0.85) * weight;
               if (d <= 0) continue;
               const k = row * size + col;
               accum[k] = 1 - (1 - accum[k]) * (1 - clamp01(d));
             }
           }
+        }
+      }
+      // Separable [1,2,1]/4 blur softens residual splat edges (CPU-only, once per bake).
+      const tmp = this.shadowTmp;
+      for (let row = 0; row < size; row += 1) {
+        const off = row * size;
+        for (let col = 0; col < size; col += 1) {
+          const l = accum[off + Math.max(0, col - 1)];
+          const m = accum[off + col];
+          const r = accum[off + Math.min(size - 1, col + 1)];
+          tmp[off + col] = (l + 2 * m + r) * 0.25;
+        }
+      }
+      for (let row = 0; row < size; row += 1) {
+        const off = row * size;
+        for (let col = 0; col < size; col += 1) {
+          const u0 = Math.max(0, row - 1) * size + col;
+          const u1 = off + col;
+          const u2 = Math.min(size - 1, row + 1) * size + col;
+          accum[u1] = (tmp[u0] + 2 * tmp[u1] + tmp[u2]) * 0.25;
         }
       }
     }
@@ -308,27 +357,79 @@ export class CloudSystem {
       const viewR = layer.viewRadiusM * this.spec.viewMul;
       const clusters = cloudClustersInRange(rt.layerIndex, camX, camZ, viewR, this.seed, t);
       const perCluster = Math.max(1, Math.round(layer.puffs * this.spec.puffMul));
+      const windLen = Math.max(1e-4, Math.hypot(layer.driftX, layer.driftZ));
+      const wdx = layer.driftX / windLen;
+      const wdz = layer.driftZ / windLen;
       const records: PuffRecord[] = [];
       for (const c of clusters) {
         for (let k = 0; k < perCluster; k += 1) {
           const h = (n: number): number => hashInt2(c.ix * 97 + k * 7 + n * 13, c.iz * 61 + k * 3 + n * 29 + rt.layerIndex * 211, this.seed + 7001 + rt.layerIndex * 101);
-          const ang = h(1) * Math.PI * 2;
-          const rad = Math.sqrt(h(2)) * 0.66;
-          const ox = Math.cos(ang) * rad * c.radiusM;
-          const oz = Math.sin(ang) * rad * c.radiusM;
-          const oy = (h(3) * 2 - 1) * c.thicknessM * (layer.id === 'low' ? 0.62 : layer.id === 'mid' ? 0.5 : 0.42);
-          const size = c.radiusM * (0.62 + 0.38 * h(4)) * (layer.id === 'low' ? 0.95 : layer.id === 'mid' ? 0.92 : 0.8);
-          let sx = size;
-          let sy = size;
-          if (layer.id === 'mid') { sx = size * 1.25; sy = size * 0.62; }
-          if (layer.id === 'high') { sx = size * 1.9; sy = size * 0.42; }
+          let ox = 0;
+          let oz = 0;
+          let by = layer.altitudeM;
+          let sx = c.radiusM;
+          let sy = c.radiusM * 0.5;
+          let density = c.strength;
+
+          if (layer.id === 'low') {
+            // Cumulus congestus: flat condensation base, overlapping lobes, taller core tower.
+            const isCore = k === 0;
+            const ang = isCore ? h(1) * Math.PI * 2 : k * 2.3999632 + h(1) * 0.65;
+            const ringFrac = isCore ? 0.05 * h(2) : (0.14 + 0.36 * Math.sqrt(h(2))) * (k % 3 === 0 ? 0.8 : 1.0);
+            ox = Math.cos(ang) * ringFrac * c.radiusM;
+            oz = Math.sin(ang) * ringFrac * c.radiusM;
+            const baseY = layer.altitudeM - layer.halfThicknessM * 0.78;
+            const span = layer.halfThicknessM * 1.78;
+            const ringT = Math.min(1, ringFrac / 0.5);
+            const topFrac = isCore ? 0.84 + 0.12 * h(3) : 0.80 - 0.38 * ringT + 0.14 * (h(3) - 0.5);
+            const bottomFrac = 0.02 + 0.05 * ringT + 0.05 * h(6);
+            const bottomY = baseY + span * bottomFrac;
+            const topY = baseY + span * Math.max(bottomFrac + 0.22, topFrac);
+            const bodyH = Math.max(260, topY - bottomY);
+            const halfW = c.radiusM * (0.27 + 0.15 * h(4)) * (isCore ? 1.12 : 1.0);
+            sx = halfW * 2;
+            sy = (bodyH / 0.76);
+            by = (bottomY + topY) * 0.5;
+            density = c.strength * (isCore ? 1.12 : 0.82 + 0.26 * h(7));
+          } else if (layer.id === 'mid') {
+            // Altocumulus: broad, overlapping, gently undulating sheet elements.
+            const ang = k * 2.3999632 + h(1) * 0.8;
+            const rad = (0.10 + 0.48 * Math.sqrt(h(2))) * c.radiusM;
+            ox = Math.cos(ang) * rad;
+            oz = Math.sin(ang) * rad * 0.82;
+            const halfW = c.radiusM * (0.36 + 0.20 * h(4));
+            const baseY = layer.altitudeM - layer.halfThicknessM * 0.56;
+            const span = layer.halfThicknessM * 1.12;
+            const bottomFrac = 0.04 + 0.18 * h(6);
+            const topFrac = 0.56 + 0.38 * h(3);
+            const bottomY = baseY + span * bottomFrac;
+            const topY = baseY + span * Math.max(bottomFrac + 0.16, topFrac);
+            sx = halfW * 2;
+            sy = Math.max(220, (topY - bottomY) / 0.78);
+            by = (bottomY + topY) * 0.5;
+            density = c.strength * (0.76 + 0.3 * h(7));
+          } else {
+            // Cirrus: wind-aligned elongated filaments rather than vertical puffs.
+            const along = (h(1) * 2 - 1) * 0.68 * c.radiusM;
+            const across = (h(2) * 2 - 1) * 0.26 * c.radiusM;
+            ox = along * wdx - across * wdz;
+            oz = along * wdz + across * wdx;
+            const halfW = c.radiusM * (0.44 + 0.24 * h(4));
+            const halfH = halfW * (0.085 + 0.055 * h(6));
+            sx = halfW * 2;
+            sy = halfH * 2;
+            by = layer.altitudeM + (h(3) - 0.5) * 0.72 * c.thicknessM;
+            density = c.strength * (0.65 + 0.35 * h(7));
+          }
+
           records.push({
             bx: c.x + ox,
-            by: layer.altitudeM + oy,
+            by,
             bz: c.z + oz,
             sx, sy,
             seed: h(5),
             puff: h(6),
+            density: clamp01(density),
           });
         }
       }
@@ -351,6 +452,7 @@ export class CloudSystem {
     camWorldX: number, camWorldZ: number, originX: number, originZ: number,
     timeSimS: number, forceRebuild: boolean, cloudsVisible: boolean,
     shadowRequested: boolean, shadowAvailable: boolean, sunElevationDeg: number,
+    camWorldY = 2000,
   ): void {
     this.visible = cloudsVisible;
     this.group.visible = cloudsVisible;
@@ -395,7 +497,7 @@ export class CloudSystem {
         wz[i] = z;
         const ddx = x - camWorldX;
         const ddz = z - camWorldZ;
-        const ddy = rec.by - 2000; // vertical term is not critical for ordering puffs of one layer
+        const ddy = rec.by - camWorldY;
         depth[i] = ddx * ddx + ddz * ddz + ddy * ddy;
       }
       const order = rt.order;
@@ -406,8 +508,10 @@ export class CloudSystem {
       const mat = mesh.instanceMatrix.array as Float32Array;
       const seedAttr = geo.getAttribute('aSeed') as THREE.InstancedBufferAttribute;
       const puffAttr = geo.getAttribute('aPuff') as THREE.InstancedBufferAttribute;
+      const densityAttr = geo.getAttribute('aDensity') as THREE.InstancedBufferAttribute;
       const seedArr = seedAttr.array as Float32Array;
       const puffArr = puffAttr.array as Float32Array;
+      const densityArr = densityAttr.array as Float32Array;
       for (let slot = 0; slot < n; slot += 1) {
         const i = order[slot];
         const rec = rt.records[i];
@@ -418,10 +522,12 @@ export class CloudSystem {
         mat[o + 12] = wx[i] - originX; mat[o + 13] = wy[i]; mat[o + 14] = wz[i] - originZ; mat[o + 15] = 1;
         seedArr[slot] = rec.seed;
         puffArr[slot] = rec.puff;
+        densityArr[slot] = rec.density;
       }
       mesh.instanceMatrix.needsUpdate = true;
       seedAttr.needsUpdate = true;
       puffAttr.needsUpdate = true;
+      densityAttr.needsUpdate = true;
     }
   }
 

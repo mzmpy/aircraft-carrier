@@ -219,6 +219,9 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 - Three.js r170 文档（ShaderMaterial / InstancedMesh / PMREMGenerator / FogExp2 / ACESFilmicToneMapping）。
 
 **近似与偏离**
+
+> 注：第 2、3、4、6、11 条是 t6 时点的快照；2026-12-31 地面/水域/云层自然真实感升级后的现状与新增验证见 **§13**。
+
 1. 天空颜色是随高度/太阳高度插值的艺术化关键帧（非积分散射）；雾霾是单一消光系数 Beer–Lambert，无高度分层积分与多次散射；太阳光强/半球光强为经验曲线。
 2. 星点/云形/地形细节/盐湖裂纹/标定纹全是 GLSL hash 噪声，无贴图（唯一 DataTexture 是云影烘焙结果与 1×1 占位）。
 3. 云是**椭球簇 + billboard 面片**（每簇 2–13 个 puff 视档位），不是体积 raymarch：簇内没有真实视差/自阴影；层内排序正确，**层间只按高度固定 renderOrder**（当相机位于两层之间且二者屏幕重叠时顺序是近似的）；入云检测用光滑椭球（含块状噪声）而可见边缘由 billboard 噪声决定 → 边界处可能提前/滞后 1 个 puff 宽度。
@@ -241,3 +244,89 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 - `getInCloudFactor()` 用于 HUD 底衬加深（t7 的 `--scrim-hud-cloud`）。
 - 若 `createEnvironment` 抛错（极端环境），应用按合同展示 `environment-build-failed` 并保留重试/降档能力；本实现构造期对 renderer 的依赖全部 try/catch。
 - 预览页 `/env/preview.html` 可随时用于手动/自动视觉回归（见 §9 参数）。
+
+## 13. 地面、水域与云层自然真实感升级（2026-12-31）
+
+### 13.1 结构、接口与性能不变量
+
+- **对外接口零破坏**：`createEnvironment` 与 `EnvironmentHandle` 全部方法/字段、`computeSkySample` / `sampleCloudDensityWorld` 等纯函数签名、`sampleGroundHeightM(x,z) === sampleTerrainHeightM(x,z,seed)`、`TERRAIN_TIERS` 网格规格、`CLOUD_LAYERS` 参数与 `CLOUD_TIERS` 层数/puff 倍率全部保持不变。`index.ts` 仅**增量**导出 `ENV_VISUAL_TUNING`（及其类型）供集中调参。
+- **零新增渲染通道**：没有加平面反射 RenderTarget、屏幕后处理或场景颜色拷贝；天空/地形/海面/云/气流的 draw call 数与三角形数与原版逐项相等（同一相机下 ABBA 实测 `callsBefore === callsAfter`、三角形数完全相等）。云层实例数不变（仍由 `puffs · puffMul` 决定）。
+- **几何与材质生命周期**：地形 4 环网格、裙边、曲率下沉与增量平移逻辑不变。新增的**盐壳裂隙贴图**为一次性 CPU 生成的无缝环面 Voronoi RGBA8 贴图（256² low / 512² high+medium，带 mipmap 与 RepeatWrapping）：CPU 像素数组按 `尺寸+seed` 做上限 6 项的 LRU 缓存（切档/重复创建不重算像素），但**每个 TerrainSystem 持有独立 `THREE.DataTexture`** 并在 `dispose()` 中释放，保持原有单实例 dispose 与测试语义。没有 `Math.random`、无外部图片下载。
+- **共享 uniform 每帧原地更新**：新增 `uRenderOrigin`（`world = render + uRenderOrigin`）、`uSeed`（整数高度场 seed）、`uDetailScale`（取 `QUALITY_TIER_SPECS[tier].cloudDetailScale`，1.0 / 0.72 / 0.45）、`uWaveSlopeScale`（随风速夹紧调整）与 `uCloudsVisible`（云开关为 0 时同步关闭水面云反射）。全部是已存在的值对象原地写入，不每帧分配新 `Vector`。
+
+### 13.2 修复：render origin 重定基下的材质/裁剪错位（既有缺陷）
+
+原版 `terrain` / `water` 把 `modelMatrix` 后的**渲染坐标** `vWorld.xz` 当成世界坐标使用：当相机飞到距原点 >20 km（例如东海岸 `x≈25 km`）触发 `origin` 重定基后，会出现 (a) 干盐湖半径 `r` 和靶场标定环被画到海面/山体上，(b) 外环 `uCutCenter`（世界坐标）与 `vWorld`（渲染坐标）不一致导致裁剪失效、外环重叠遮挡海面，(c) 云影 UV 与地形世界位置错位，(d) 水面波相在 rebase 时跳变。
+
+修复：新增 `vWorldPos = wp.xyz + uRenderOrigin` 用于干盐湖半径、材质噪声、标定纹、LOD cut 比较（`abs(vWorldPos.x - uCutCenter.x)`）与云影 UV `(wxz - uShadowCenter)`；水面波长相位与水底高度查询也用 `vWorldPos.xz`，视线/视角向量仍用渲染坐标与 `cameraPosition` 计算。海面在顶点和片元使用一致的曲率下沉近似（>25 km 起算），帮助远海平线与高空地平俯角衔接。截图确认在 `origin≈(25000,0,3000)` 下海岸线贴合正常、海上不再出现盐湖环纹、无 LOD 遮挡板。
+
+### 13.3 地面材质与细节层次（`TERRAIN_FRAGMENT` / `terrain.ts`）
+
+- **干盐湖盐碱壳**：替换原来“标量噪声等值线假裂纹”为**环面无缝 Voronoi 多边形裂隙贴图**，通道为 `R=裂隙线`、`G=盐板个体色差`、`B=盐霜边缘亮带`；按纹素宽度标定裂隙宽度保证不被 mipmap 抹没，远景靠硬件三线性 mipmap 抗锯齿（无黑斑/摩尔纹），用低频噪声轻微扭曲 UV 减少重复感。靶场合成标定纹保留，但降低强度（默认 `calibrationMarkOpacity=0.3`）、加斑驳磨损并随半径更早淡出。
+- **陆地分层**：草黄/鼠尾草绿/灌丛暗绿按湿度噪声与坡向（北侧冷湿略偏绿）混合；海岸沙带与**湿润岸线**（`h ∈ [0, wetShoreBandM]` 随高度噪声扰动）变暗并降低粗糙度产生湿沙天空/太阳光泽；坡地岩层按非正交旋转 + 域扭曲的噪声出露（不只依赖 >22° 坡）并带世界高度 `sin` 层理（按 `fwidth(h)` 抗锯齿淡出）和坡脚碎石/倒石堆；雪线按高度、坡度、坡向与多尺度噪声形成沟槽雪指和裸岩，默认 `snowLineM=2140`。水下海床色与海面 shader 共用 `envSeabedColor`，衔接岸缘。
+- **微法线（解析导数而非屏幕差分）**：`envNoiseGrad2` 一次采样同时返回 quintic 值噪声值与解析偏导（`30x²(1-x)²`），旋转矩阵 + 低频域扭曲消除值噪声格线；**按像素 footprint（米/像素）做 Nyquist 平滑淡出**（`b1` ~48 m 在 3.5–10 m/px 淡出；`b2` ~8 m 在 0.3–1.05 m/px 淡出），彻底消除早期版本出现的 2×2 像素块与近 Nyquist 细网格摩尔纹。陆地/盐湖按干盐湖权重平滑缩放微坡度，不向几何网格增加顶点。
+
+### 13.4 水域反射、折射、波纹与岸边过渡（`WATER_FRAGMENT` / `water.ts`）
+
+- **波纹**：3 组方向涌浪（含大尺度相位噪声弯曲，避免规则直条纹）+ 3 个非周期旋转格点解析导数碎波（按像素 footprint 分级淡出）+ 风阵斑块调制（平滑风速波纹区与较平静镜面区交替，即“猫爪风纹”效果），坡度由风速通过 `uWaveSlopeScale` 调节并限幅。
+- **折射与水深光学**：用 `refract(-V, N, 1/1.333)` 做 Snell 折射方向，水平折射位移按水深与视线入射角计算（上限 34 m）；水底高度由 **GLSL 精确复刻 `hashInt2`（uint 位运算）+ quintic FBM 的 `sampleTerrainHeightM`** 求得（两处早退严格恒等：`x>34000` 与 `coastT` 已饱和为 1 的外海返回 `-145`，不是近似）。高档在近浅滩（<16 m）做第二次水底采样求折射后的水深。随后按光程长做 RGB Beer–Lambert 吸收（默认 `[0.30, 0.078, 0.048]` /m，红光最快被吸收）+ 水体散射色 + 浅滩动态焦散 + 向阳波峰浅绿次表面散射。深水 `x>34 km` 几乎零 hash 开销，焦散/泡沫/底部颗粒都只在浅水或岸线带分支内求值。
+- **反射与高光**：Schlick Fresnel（`F0=0.02`）反射**与天空共用的大气散射函数** `envSkyBaseRadiance`（地平线霾色与天顶色随高度/太阳高度实时一致）+ 低云平面交点的柔和云层反射（`flags.clouds=false` 或低档时关闭）+ 近岸低仰角反射光线的陡岸遮挡（近岸山体暗色倒影，让岸线“落地”）；高光在高档/中高档用无 `pow` 的 GGX 微表面模型（有界防萤火虫），low 档用简化高光；海面同时采样云影贴图，云影下的海面高光与焦散同步减弱。
+- **岸边过渡**：地形侧湿沙暗化与微光泽 + 海面侧浅滩水色/焦散 + **破碎蕾丝状拍岸泡沫与向岸推进的波纹相位**（由泡沫噪声打散，非完整白描边），泡沫强度随距离 6–26 km 淡出（避免高空俯瞰像矢量地图白线）；强风浪（`uWaveSlopeScale` 高）下出现稀疏波峰白冠。
+
+### 13.5 云层形态、光照、阴影与大气融合（`clouds.ts` / `CLOUD_FRAGMENT` / `pure` 不变）
+
+- **云团空间结构（实例数不变）**：低层积云改为“1 个核心高塔 + 外层黄金角分布肩部云瓣”围绕统一**凝结高度云底**排布，云瓣底部对齐云底、顶部呈圆顶塔状；中层高积云为宽扁层片；高层卷云按层风方向拉长成纤维条带（带轻微风切变斜拉），不再竖直圆饼旋转。
+- **世界竖直圆柱 billboard**：顶点用 `viewMatrix` 中的世界上方向构造 right/up 正交基，**去掉随 seed 的 2D 自旋**，因此云的法线顶部永远朝上、底部朝下，光照不再因旋转错乱；伪椭球法线在同一方向生成。
+- **单次噪声场 + 解析球弦自阴影（性能关键）**：每个被着色的云片像素只求值一次 3 八度 FBM + 1 次细节噪声（连续抛物面云瓣密度 `sqrt(dome)`，无内部平台），自阴影利用局部椭球内点沿太阳方向的**解析球内弦长**与局部密度算光学透射率（`exp(-chord·…)`），不需要第二次偏移噪声场求值——既没有纸片“白描边”，也消除了二次噪声成本。用同场景 shader 热替换对照，云的耗时与原版**基本持平**（某些视角更低）。早 alpha 剔除在任何光照前丢弃 `alpha<0.004` 的薄晕像素，降低多层透明叠加填充成本。
+- **光照与融合**：双向 Henyey–Greenstein 前向/后向散射相位（用 `b*sqrt(b)` 代替 `pow`）、天顶蓝环境光与地面暖反弹环境光按云瓣厚度做内部遮蔽；银边只在前向散射（视线朝太阳 `mu>0`）且光学薄时触发；加入地平线霾融合与 Beer–Lambert 远雾（云的渲染消光系数取 `0.88×hazeDensity` 让近中景云形更透）；近相机 `uNearFadeMeters` 内按云团中心距离平滑淡出（与解析 `inCloudFactor` 白化接力，避免面片切脸硬边）。排序高度项改用真实 `camWorldY`。云影烘焙改为**沿太阳方位随低日角拉长的椭圆 splat + 更宽软半影 + 可分离 `[1,2,1]/4` 模糊**，减少地面硬椭圆影。
+- **天空/大气**：天空渐变曲线与地平线霾带平滑衔接视地平俯角，加抗太阳方向的暮光维纳斯带（低太阳高度可见）与大气层 Mie 散射一致反射；地面/海面高度修正雾光程并向太阳方向做暖色前向散射（渲染消光校准系数：地面 `0.68×hazeDensity`、海面 `0.88×hazeDensity`、云 `0.88×hazeDensity`；`computeSkySample` 返回的合同值与 `scene.fog` 密度公式均保持不变）。入云白化三件套逻辑与 `getInCloudFactor()` 未变。
+
+### 13.6 需要关注的参数（`src/environment/visualTuning.ts`）
+
+修改 `ENV_VISUAL_TUNING` 中默认值（在调用 `createEnvironment` 之前改全局对象，或直接改对应 mesh 的 `material.uniforms.<name>.value`）：
+
+| 参数路径 | 默认值 | 作用与调节建议 |
+|---|---|---|
+| `terrain.bumpStrength` (`uBumpStrength`) | `1.0` | 微法线强度（0–2）。>1.5 在掠射光下容易显硬/噪声感；low 档已自动弱化 |
+| `terrain.crackCellM` (`uCrackCellM`) | `3.2` | 盐壳平均多边形边长（m），直接缩放贴图 UV，改后无需重建纹理 |
+| `terrain.crackStrength` (`uCrackStrength`) | `1.0` | 裂隙线可见度；`crackCellM` 极小且相机很远时建议降低防视觉噪点 |
+| `terrain.snowLineM` (`uSnowLineM`) | `2140` | 基准雪线高度（m）；抬高到 2400–2600 雪更少，降到 1800 雪线压低 |
+| `terrain.wetShoreBandM` (`uWetBandM`) | `7.5` | 湿岸变暗与光泽带高度（m）；过宽（>20）会让缓坡海滩像油污带 |
+| `terrain.sunInscatter` | `0.28` | 大气透视中朝太阳方向的暖色散射；日落视角偏高会更金、更暖 |
+| `water.waveSlopeScale` (`uWaveSlopeScale` 基础倍率) | `1.15` | 整体波纹坡度倍率；实际值还会乘风速因子 `clamp(0.72+speed·windSlopeGain, 0.7, 1.6)`。想更镜面降到 0.7–0.9，更汹涌升到 1.5–1.8（白冠随之出现） |
+| `water.windSlopeGain` | `0.035` | 风速对波纹坡度因子的增益；默认来自 `input.wind.velocityWorldMps` 水平风速 |
+| `water.refractionStrength` (`uRefractionStrength`) | `1.0` | 水下折射水平位移强度（0–2）；过大在近岸波面陡峭处会显得拉伸过度 |
+| `water.absorptionRgb` (`uAbsorption`) / `absorptionScale` | `[0.30,0.078,0.048]` / `1.0` | RGB 每米消光系数。浅水“更透更绿”降低 R 之外项或整体 `absorptionScale` 到 0.6–0.8；更深邃蓝绿提高 G/B 比例 |
+| `water.shallowColorRgb` / `deepColorRgb` | `[0.028,0.145,0.125]` / `[0.006,0.036,0.058]` | **线性空间** RGB 散射色（不是 sRGB hex） |
+| `water.foamDepthM` (`uFoamDepthM`) / `foamIntensity` | `7.0` / `0.9` | 拍岸泡沫水深带宽（m，内部夹紧 ≥1.2）与强度（0 关闭） |
+| `water.glintRoughness` (`uGlintRoughness`) | `0.15` | 太阳耀光微表面粗糙度（0.08 细碎星芒 .. 0.28 宽绒高光）；过大高光会糊成一片白斑 |
+| `water.reflectionStrength` (`uReflectionStrength`) | `1.0` | 天空/云反射混合倍率（物理 Fresnel 之上的美术缩放，建议 0.7–1.2） |
+| `clouds.selfShadowStrength` (`uSelfShadow`) | `1.0` | 云体弦长自阴影强度（0–2）；过低云体会平白、过高背光面偏暗 |
+| `clouds.densityExtinction` | `[3.6, 2.8, 1.9]` | 各层单云片光学厚度系数（低/中/高）；调高积云更实，调低更缥缈 |
+| `clouds.silverLining` / `horizonFusion` | `0.9` / `0.36` | 前向银边强度与远地平线云霾融合比例（0–1） |
+| `clouds.nearFadeMeters` (`uNearFadeM`) | `[1350, 950, 680]` | 各层 puff 中心近相机完全可见距离（m）：内圈起始约 `0.28×` 该值。调太小近穿云更容易看到单个面片边缘，调太大近处云过早透明 |
+| `clouds.opacityScale` | `[1.0, 0.95, 1.0]` | 在 `CLOUD_LAYERS.opacity` 之上的整体透明度倍率 |
+
+档位对 shader 开销的自动降级（无需用户手动设置）：
+- **high（`uDetailScale=1.0`）**：完整解析梯度微法线、材质高光、近浅滩二次水底折射采样、3 八度云反射 + 近岸山体反射、水面完整 GGX 高光与云片全部细节。
+- **medium（`uDetailScale=0.72`）**：微法线保留；水面云反射降为 2 次噪声、无二次水底高度采样；地形细颗粒退化为普通 `envNoise2`；云反射高光仍为 GGX。
+- **low（`uDetailScale=0.45`）**：保留云层层数（2 层）与盐壳贴图抗锯齿，但关微法线解析导数（法线回退几何法线）、关地形高光 `pow` 与云反射、水面波列降为 2 组涌浪 + 基础碎波、太阳高光简化为单次 Blinn `pow`、泡沫单层噪声，同时原有云影贴图关闭、云实例与三角形大幅减少。应用层已有自适应控制器（3 s 滑窗、`p75>24 ms`、≥8 s 冷却）会自动触发 `setQuality` 降档。
+
+### 13.7 本轮验证与边界（诚实记录）
+
+- **类型与构建**：`npm run typecheck` 与 `npm run build` 均 exit 0（生产 bundle 仍只有既有 Vite >500 kB 体积提示）；已用文档命令重建 `public/env/preview.bundle.js`，故 `/env/preview.html` 直接运行新代码。
+- **真实 WebGL2 驱动编译与截图（本轮新完成）**：仓库历史记录中的沙箱限制针对 Playwright 管道 spawn；本轮用 Node `spawn(..., {stdio:'ignore'})` 直接启动系统 Edge `--headless=new` 并走独立 CDP WebSocket 控制，成功创建 WebGL2：`WebGL 2.0 (OpenGL ES 3.0 Chromium)`，渲染器为 **`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`**。全部 shader 在真实驱动编译/链接通过，`gl.getError()=0`、页面 `errors=0`、捕获阶段 `consoleErrors=[]`。
+  - 最终代码 1280×800 截图（环境预览页、无 HUD）：[salt-close.png](evidence/environment/natural/salt-close.png)（盐壳裂隙与远山雪线）、[coast-west.png](evidence/environment/natural/coast-west.png)（波纹、天空/云反射与湿岸沙滩过渡）、[coast-high.png](evidence/environment/natural/coast-high.png)（俯视海岸浅水/泡沫过渡与云影）、[clouds-side.png](evidence/environment/natural/clouds-side.png)（积云形态、受光与地平线融合）、[twilight.png](evidence/environment/natural/twilight.png)（黄昏大气与云光融合）。原始数据：[evidence/environment/natural/summary.json](evidence/environment/natural/summary.json)。
+  - 这覆盖了**环境 lane 预览页**的真实 WebGL2 渲染，**不等于完整应用 E2E 已在浏览器跑通**，也不代表物理显卡 FPS。
+- **GLSL 水深高度与 CPU 共享函数一致性**：把 `envTerrainHeightExact` 渲染到 `FloatType` RenderTarget 并 `readRenderTargetPixels` 回读，与 `sampleTerrainHeightM(x,z,20251028)` 比对 65,536 点：平均绝对误差 **0.00135 m（1.35 mm）**，最大绝对误差 **0.0674 m（6.7 cm，仅陡坡像元因 GLSL float32 与 JS double 浮点运算次序差异）**。相对 ≥110 m 的地形网格格距和 ~1 m 的拍岸泡沫带宽，该误差不会引起岸线/深度错位。
+- **性能（SwiftShader 纯 CPU 软件光栅，非物理 GPU FPS）**：同一浏览器进程、每次独立页面加载、按 `B1→C1→C2→B2` 交替各测 8 次暖机后 `render + readPixels` 中位数（1024×640）：
+
+| 场景 | 原版基线 ms | 本版高档 ms | 比值 | draw calls（前/后） | triangles（前/后） |
+|---|---|---|---|---|---|
+| 干盐湖远眺 | 73.65 | 111.95 | 1.52× | 9 / 9 | 97,370 / 97,370 |
+| 盐壳近景（云关） | 64.67 | 101.72 | 1.57× | 6 / 6 | 95,200 / 95,200 |
+| 海岸侧逆光 | 80.58 | 119.75 | 1.49× | 9 / 9 | 97,430 / 97,430 |
+| 积云侧视 | 67.70 | 89.60 | 1.32× | 9 / 9 | 97,362 / 97,362 |
+
+  - 用同场景热替换原版材质 shader 分解可知：**云着色器成本与原版基本持平**；增量来自地形新增材质层/微法线与水面精确水深/折射光学在 CPU 软件光栅上的 ALU 模拟成本。物理 GPU 的纹理单元与 SIMD ALU 执行这些指令远快于 SwiftShader CPU 模拟，且 draw call / 三角形 / RenderTarget 数量完全未增；但**物理 GPU 帧时间与 60 fps 稳定性仍必须在真实显卡上实测确认**。若高档实测帧预算超限，应用已有的自适应降档会切到 medium/low；参数表中高档也可先下调 `clouds.densityExtinction`、`terrain.bumpStrength` 或调低 `water.waveSlopeScale`（不会省核心 ALU，优先降档）。
+- **单元与集成测试**：新增 `tests/env/natural-visuals.test.ts`（6 项）覆盖 origin uniform 原地共享、世界坐标 cut/云影路径、水面光学/云影/风接线、云实例无随机旋转矩阵与单次体积函数约束、三档预算会计恒等式与调参生效。当前环境（Node 22.23.4 + Vitest 2.1.8）默认 `npx vitest run` 有**既有测试装配问题**（与本改动无关）：外部化的 `@testing-library/jest-dom/vitest` 在 Node ESM 侧对另一份 `vitest` 的 `expect` 执行了 `expect.extend`，而测试文件用的是 Vitest runner 内部的 `expect`，导致 8 个 UI 文件共 39 处 `Invalid Chai property`。未改动仓库 `vitest.config.ts`；通过临时 `setupFiles` 在本地文件中显式 `import * as matchers from '@testing-library/jest-dom/matchers'; expect.extend(matchers)` 后用标准 `npx vitest run` CLI 验证：**41 files / 321 tests passed，CLI exit 0**（含真实 SimEngine + 环境联动的 `orchestrator` 8/8）。临时配置文件已删除。

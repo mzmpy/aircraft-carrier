@@ -6,8 +6,10 @@
 import * as THREE from 'three';
 import type { QualityTier } from '../shared/contracts';
 import { sampleTerrainHeightM } from '../shared/terrain';
+import { hashInt2 } from '../shared/prng';
 import { curvatureDropM } from './pure';
 import { TERRAIN_FRAGMENT, TERRAIN_VERTEX } from './shaders';
+import { ENV_VISUAL_TUNING, SALT_CRUST_TEXTURE_SIZE, SALT_CRUST_TILE_CELLS } from './visualTuning';
 import type { EnvUniforms } from './uniforms';
 
 export interface TerrainRingSpec {
@@ -89,7 +91,94 @@ function perimeterSegments(N: number): Array<[number, number]> {
   return segs;
 }
 
-function makeTerrainMaterial(shared: TerrainUniformBundle): THREE.ShaderMaterial {
+function localSmoothstep(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+// Seamless toroidal Voronoi salt crust packed into RGBA8: R=crack, G=plate id, B=rim.
+// CPU pixel arrays are cached by size+seed (bounded 6-entry LRU); each TerrainSystem owns its
+// own THREE.DataTexture so normal per-instance dispose semantics and tests stay intact.
+const saltPixelCache = new Map<string, Uint8Array>();
+
+function getSaltCrustPixels(seed: number, S: number): Uint8Array {
+  const seedInt = seed | 0;
+  const key = `${S}:${seedInt}`;
+  const cached = saltPixelCache.get(key);
+  if (cached) {
+    saltPixelCache.delete(key);
+    saltPixelCache.set(key, cached);
+    return cached;
+  }
+  const C = SALT_CRUST_TILE_CELLS;
+  const texelUV = 1 / S;
+  const jx = new Float32Array(C * C);
+  const jy = new Float32Array(C * C);
+  const ids = new Float32Array(C * C);
+  for (let cy = 0; cy < C; cy += 1) {
+    for (let cx = 0; cx < C; cx += 1) {
+      const k = cy * C + cx;
+      jx[k] = 0.12 + 0.76 * hashInt2(cx, cy, seedInt ^ 0x5a17);
+      jy[k] = 0.12 + 0.76 * hashInt2(cx + 911, cy - 313, seedInt ^ 0x2f19);
+      ids[k] = hashInt2(cx + 17, cy - 29, seedInt ^ 0x7b3d);
+    }
+  }
+  const data = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y += 1) {
+    const v = (y + 0.5) / S;
+    const gy = Math.floor(v * C);
+    for (let x = 0; x < S; x += 1) {
+      const u = (x + 0.5) / S;
+      const gx = Math.floor(u * C);
+      let f1 = 1e9;
+      let f2 = 1e9;
+      let pid = 0;
+      for (let oy = -1; oy <= 1; oy += 1) {
+        const wy = gy + oy;
+        const ry = ((wy % C) + C) % C;
+        for (let ox = -1; ox <= 1; ox += 1) {
+          const wx = gx + ox;
+          const rx = ((wx % C) + C) % C;
+          const k = ry * C + rx;
+          const dx = (wx + jx[k]) / C - u;
+          const dy = (wy + jy[k]) / C - v;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < f1) { f2 = f1; f1 = d2; pid = ids[k]; }
+          else if (d2 < f2) f2 = d2;
+        }
+      }
+      const edge = Math.sqrt(f2) - Math.sqrt(f1);
+      // Crack span is defined in texel widths so bilinear + mip filtering never erases it.
+      const crack = 1 - localSmoothstep(texelUV * 0.6, texelUV * 2.2, edge);
+      const rim = Math.max(0, (1 - localSmoothstep(texelUV * 2.0, texelUV * 6.0, edge)) - crack * 0.5);
+      const o = (y * S + x) * 4;
+      data[o] = Math.round(crack * 255);
+      data[o + 1] = Math.round(pid * 255);
+      data[o + 2] = Math.round(rim * 255);
+      data[o + 3] = 255;
+    }
+  }
+  if (saltPixelCache.size >= 6) {
+    const oldest = saltPixelCache.keys().next().value;
+    if (oldest !== undefined) saltPixelCache.delete(oldest);
+  }
+  saltPixelCache.set(key, data);
+  return data;
+}
+
+function makeSaltCrustTexture(seed: number, size: number): THREE.DataTexture {
+  const tex = new THREE.DataTexture(getSaltCrustPixels(seed, size), size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeTerrainMaterial(shared: TerrainUniformBundle, saltMap: THREE.Texture): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: TERRAIN_VERTEX,
     fragmentShader: TERRAIN_FRAGMENT,
@@ -108,6 +197,17 @@ function makeTerrainMaterial(shared: TerrainUniformBundle): THREE.ShaderMaterial
       uShadowCenter: shared.uShadowCenter,
       uShadowSize: shared.uShadowSize,
       uShadowMap: shared.uShadowMap,
+      uSaltMap: { value: saltMap },
+      uRenderOrigin: shared.uRenderOrigin,
+      uTime: shared.uTime,
+      uDetailScale: shared.uDetailScale,
+      uBumpStrength: { value: ENV_VISUAL_TUNING.terrain.bumpStrength },
+      uCrackCellM: { value: ENV_VISUAL_TUNING.terrain.crackCellM },
+      uCrackStrength: { value: ENV_VISUAL_TUNING.terrain.crackStrength },
+      uSnowLineM: { value: ENV_VISUAL_TUNING.terrain.snowLineM },
+      uWetBandM: { value: ENV_VISUAL_TUNING.terrain.wetShoreBandM },
+      uSunInscatter: { value: ENV_VISUAL_TUNING.terrain.sunInscatter },
+      uMarkOpacity: { value: ENV_VISUAL_TUNING.terrain.calibrationMarkOpacity },
       uCutHalf: { value: -1 },
       uCutCenter: { value: new THREE.Vector2(0, 0) },
     },
@@ -217,13 +317,13 @@ class StaticRing {
   triangles = 0;
   geometry: THREE.BufferGeometry | null = null;
 
-  constructor(index: number, spec: TerrainRingSpec, shared: TerrainUniformBundle) {
+  constructor(index: number, spec: TerrainRingSpec, shared: TerrainUniformBundle, saltMap: THREE.Texture) {
     this.index = index;
     this.N = spec.cells;
     this.s = spec.spacingM;
     this.H = (spec.cells * spec.spacingM) / 2;
     this.skirtM = spec.skirtM;
-    this.material = makeTerrainMaterial(shared);
+    this.material = makeTerrainMaterial(shared, saltMap);
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = true;
@@ -276,14 +376,14 @@ class InnerRing {
   geometry: THREE.BufferGeometry;
   triangles: number;
 
-  constructor(spec: TerrainRingSpec, shared: TerrainUniformBundle) {
+  constructor(spec: TerrainRingSpec, shared: TerrainUniformBundle, saltMap: THREE.Texture) {
     this.N = spec.cells;
     this.s = spec.spacingM;
     this.H = (spec.cells * spec.spacingM) / 2;
     this.skirtM = spec.skirtM;
     this.W = this.N + 1;
     this.V = this.W * this.W;
-    this.material = makeTerrainMaterial(shared);
+    this.material = makeTerrainMaterial(shared, saltMap);
     this.segs = perimeterSegments(this.N);
     this.heights = new Float32Array(this.V);
     this.scratch = new Float32Array(this.V);
@@ -435,17 +535,19 @@ export class TerrainSystem {
   readonly spec: TerrainTierSpec;
   private readonly seed: number;
   private readonly shared: TerrainUniformBundle;
+  readonly saltMap: THREE.DataTexture;
 
   constructor(seed: number, tier: QualityTier, shared: TerrainUniformBundle) {
     this.seed = seed | 0;
     this.tier = tier;
     this.spec = TERRAIN_TIERS[tier];
     this.shared = shared;
+    this.saltMap = makeSaltCrustTexture(this.seed, tier === 'low' ? 256 : 512);
     this.group.name = 'env-terrain';
-    this.inner = new InnerRing(this.spec.rings[0], shared);
+    this.inner = new InnerRing(this.spec.rings[0], shared, this.saltMap);
     this.group.add(this.inner.mesh);
     for (let i = 1; i < this.spec.rings.length; i += 1) {
-      const ring = new StaticRing(i, this.spec.rings[i], shared);
+      const ring = new StaticRing(i, this.spec.rings[i], shared, this.saltMap);
       this.rings.push(ring);
       this.group.add(ring.mesh);
     }
@@ -498,6 +600,7 @@ export class TerrainSystem {
     this.group.removeFromParent();
     this.inner.dispose();
     for (const r of this.rings) r.dispose();
+    this.saltMap.dispose();
     this.group.clear();
   }
 }
