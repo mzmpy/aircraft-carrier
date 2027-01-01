@@ -716,45 +716,40 @@ attribute float aPuff;
 attribute float aDensity;
 uniform float uTime;
 uniform int uLayerKind;
-varying vec2 vUv;
+uniform vec3 uStreakDir;
+varying vec2 vP;
 varying vec3 vMeta;
 varying vec2 vHalfSize;
-varying vec3 vWorldCenter;
 varying vec3 vNormalW;
 varying vec3 vViewPos;
 varying vec3 vRightW;
 varying vec3 vUpW;
+varying vec3 vPlaneOffsetW;
 varying float vPuffDepth;
 void main() {
-  vUv = uv;
   vMeta = vec3(aSeed, aPuff, aDensity);
+  vP = uv * 2.0 - 1.0;
   vec4 centerWorld = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  vWorldCenter = centerWorld.xyz;
   float sx = length(instanceMatrix[0].xyz);
   float sy = length(instanceMatrix[1].xyz);
   vHalfSize = vec2(sx, sy) * 0.5;
 
-  // Cylindrical (world-up) billboard: never pinwheels, so cloud tops/bases stay lit correctly.
+  // Cylindrical world-up billboard: cloud tops stay lit from above and never pinwheel.
   vec4 mvCenter = viewMatrix * centerWorld;
   vec3 upView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-  vec3 rightView = cross(upView, vec3(0.0, 0.0, 1.0)) + vec3(1e-5, 0.0, 0.0);
-  rightView = normalize(rightView);
+  vec3 rightView = normalize(cross(upView, vec3(0.0, 0.0, 1.0)) + vec3(1e-5, 0.0, 0.0));
   vec3 upOrtho = normalize(cross(vec3(0.0, 0.0, 1.0), rightView));
-
   vec2 localXY = position.xy * vec2(sx, sy);
-  if (uLayerKind == 2) {
-    // Cirrus wind shear: gentle slant along the filament axis instead of seed spin.
-    localXY.x += localXY.y * 0.42;
-  }
-  vec3 mvOffset = rightView * localXY.x + upOrtho * localXY.y;
-  vec4 mv = vec4(mvCenter.xyz + mvOffset, 1.0);
+  vec3 offsetView = rightView * localXY.x + upOrtho * localXY.y;
+  vec4 mv = vec4(mvCenter.xyz + offsetView, 1.0);
 
-  vec2 p = uv * 2.0 - 1.0;
-  float zc = sqrt(max(0.08, 1.0 - dot(p, p) * 0.85));
-  vec3 nView = normalize(rightView * (p.x * 0.78) + upOrtho * (p.y * 0.88 + 0.12) + vec3(0.0, 0.0, zc));
+  vec2 p = vP;
+  float zc = sqrt(max(0.06, 1.0 - dot(p, p) * 0.84));
+  vec3 nView = normalize(rightView * (p.x * 0.84) + upOrtho * (p.y * 0.92 + 0.10) + vec3(0.0, 0.0, zc));
   vNormalW = normalize((vec4(nView, 0.0) * viewMatrix).xyz);
   vRightW = normalize((vec4(rightView, 0.0) * viewMatrix).xyz);
   vUpW = normalize((vec4(upOrtho, 0.0) * viewMatrix).xyz);
+  vPlaneOffsetW = (vec4(offsetView, 0.0) * viewMatrix).xyz;
   vViewPos = mv.xyz;
   vPuffDepth = length(mvCenter.xyz);
   gl_Position = projectionMatrix * mv;
@@ -770,6 +765,7 @@ uniform vec3 uGroundColor;
 uniform vec3 uHazeColor;
 uniform vec3 uCloudFogColor;
 uniform vec3 uTint;
+uniform vec3 uStreakDir;
 uniform float uSunIntensity;
 uniform float uHemiIntensity;
 uniform float uHazeDensity;
@@ -785,14 +781,14 @@ uniform float uDensityExtinction;
 uniform float uSilverLining;
 uniform float uHorizonFusion;
 uniform int uLayerKind;
-varying vec2 vUv;
+varying vec2 vP;
 varying vec3 vMeta;
 varying vec2 vHalfSize;
-varying vec3 vWorldCenter;
 varying vec3 vNormalW;
 varying vec3 vViewPos;
 varying vec3 vRightW;
 varying vec3 vUpW;
+varying vec3 vPlaneOffsetW;
 varying float vPuffDepth;
 
 ${GLSL_NOISE}
@@ -803,93 +799,112 @@ float envHg(float mu, float g) {
   return (1.0 - g2) / (b * sqrt(b));
 }
 
-// Returns (optical density proxy, dome thickness chord proxy). Smooth continuous paraboloid
-// lobes avoid flat plateaus and hard cutout rims while needing only ONE noise field evaluation.
-// Coordinates are world metres in the billboard's tangent plane so wide/short puffs do not stretch.
-vec2 cloudVolume(vec2 p, vec2 seedOff, float detailScale) {
+// Returns (density proxy, rounded-lobe thickness). The visible body is guaranteed to fade to
+// zero before the billboard quad edge; one FBM field plus one finer erosion field carve the
+// billowing silhouette, while cirrus filaments are sampled in wind-aligned world coordinates.
+vec2 cloudVolume(vec2 p, vec2 seedOff, float detailScale, float distanceDetail) {
+  float boundary = 1.0 - smoothstep(0.82, 1.0, length(p));
+  if (boundary <= 0.0) return vec2(0.0);
   vec2 lp = p * vHalfSize;
+
   if (uLayerKind == 2) {
-    vec2 q = vec2(lp.x * 0.00055, lp.y * 0.0042) + seedOff + vec2(uTime * 0.0012, 0.0);
-    float f = envFbm3(q * 1.2);
-    float band = 1.0 - smoothstep(0.12, 0.98, abs(p.y) + abs(p.x) * 0.30 + (f - 0.5) * 0.85);
-    float endFade = 1.0 - smoothstep(0.45, 1.0, abs(p.x));
-    float fibre = envNoise2(vec2(lp.x * 0.0016, lp.y * 0.018) + seedOff * 1.7 + vec2(uTime * 0.002, 0.0));
-    float fil = smoothstep(0.26, 0.76, f * 0.76 + fibre * 0.32);
-    float envelope = band * endFade;
-    return vec2(clamp(envelope * fil * 1.75, 0.0, 1.2), envelope);
+    float along = dot(vPlaneOffsetW, uStreakDir);
+    float across = dot(vPlaneOffsetW, cross(vec3(0.0, 1.0, 0.0), uStreakDir));
+    vec2 qa = vec2(along * 0.00052 - uTime * 0.0024, across * 0.0034) + seedOff * vec2(0.83, 2.10);
+    float f = envFbm3(qa);
+    vec2 qb = vec2(along * 0.00115 - uTime * 0.0042, across * 0.0085) + seedOff * 1.70;
+    float fib = envNoise2(qb);
+    float er = length(vec2(p.x * 0.93, p.y * 1.18));
+    float envelope = 1.0 - smoothstep(0.22, 0.94, er + (f - 0.5) * 0.90);
+    float streaks = smoothstep(0.28, 0.68, f * 0.62 + fib * 0.46);
+    float churn = 0.58 + 0.42 * smoothstep(0.34, 0.82, fib);
+    float dens = envelope * boundary * streaks * churn * 1.28;
+    return vec2(clamp(dens, 0.0, 1.2), boundary * envelope * (0.55 + 0.45 * streaks));
   }
 
-  // Cumulus/altocumulus: compressed lower half -> flat-ish condensation base, domed lobes.
-  float yScale = uLayerKind == 0 ? mix(1.32, 0.91, smoothstep(-0.28, 0.38, p.y)) : mix(1.16, 0.96, p.y * 0.5 + 0.5);
-  vec2 sp = vec2(p.x, (p.y + 0.04) * yScale);
-  float r2 = dot(sp, sp);
-  vec2 q = lp * (uLayerKind == 0 ? vec2(0.0017, 0.0020) : vec2(0.00125, 0.0018)) + seedOff
-    + vec2(uTime * 0.0022, -uTime * 0.0013);
+  // Cumulus/altocumulus: rounded billows rising from a shared, soft condensation base.
+  float yShift = uLayerKind == 0 ? 0.06 : 0.02;
+  float yStretch = uLayerKind == 0 ? 1.05 : 1.20;
+  vec2 sp = vec2(p.x * 1.02, (p.y + yShift) * yStretch);
+  float r = length(sp);
+  vec2 q = lp * (uLayerKind == 0 ? vec2(0.00210, 0.00250) : vec2(0.00170, 0.00230)) + seedOff + vec2(uTime * 0.0017, -uTime * 0.0009);
   float f = envFbm3(q);
-  float d = envNoise2(lp * 0.0085 + seedOff * 2.3 - vec2(uTime * 0.004, 0.0));
-  float rad = sqrt(r2) + (f - 0.5) * 0.76 + (d - 0.5) * 0.22 * detailScale;
-  float dome = max(0.0, 1.0 - rad * rad);
-  float z = sqrt(dome);
-  float lobe = clamp(0.74 + 0.56 * (f - 0.5) + 0.30 * (d - 0.5), 0.25, 1.25);
-  return vec2(z * lobe, z);
+  vec2 qd = lp * (uLayerKind == 0 ? vec2(0.0090, 0.0110) : vec2(0.0070, 0.0090)) + seedOff * 2.60 - vec2(uTime * 0.0040, 0.0);
+  float df = envNoise2(qd);
+  float erosion = (f - 0.5) * (uLayerKind == 0 ? 0.84 : 1.02) + (df - 0.5) * 0.34 * detailScale * distanceDetail;
+  float rad = r + erosion;
+  float body = 1.0 - smoothstep(uLayerKind == 0 ? 0.32 : 0.38, 0.94, rad);
+  float billow = smoothstep(0.22, 0.80, f * 0.72 + df * 0.34);
+  float dens = body * boundary * (0.56 + 0.44 * billow);
+  if (uLayerKind == 1) {
+    float holes = smoothstep(0.24, 0.62, f * 0.55 + df * 0.62);
+    dens *= mix(0.42, 1.0, holes) * 0.94;
+  }
+  dens *= mix(0.84, 1.0, smoothstep(-0.92, -0.22, p.y));
+  float dome = sqrt(clamp(1.0 - r * r, 0.0, 1.0));
+  return vec2(clamp(dens * 1.38, 0.0, 1.3), dome * boundary * (0.70 + 0.30 * billow));
 }
 
 void main() {
-  vec2 p = vUv * 2.0 - 1.0;
+  vec2 p = vP;
   vec2 seedOff = vec2(vMeta.x * 53.17 + uSeedBase, vMeta.x * 19.31 - uSeedBase * 0.61 + vMeta.y * 7.3);
-
-  vec2 vol = cloudVolume(p, seedOff, uDetailScale);
+  // Fine erosion fades with distance so far cumulus keep soft silhouettes instead of crunchy edges.
+  float distanceDetail = mix(1.0, 0.38, smoothstep(8000.0, 32000.0, vPuffDepth));
+  vec2 vol = cloudVolume(p, seedOff, uDetailScale, distanceDetail);
   float d0 = vol.x;
   float thick = vol.y;
   if (d0 < 0.002) discard;
 
-  // Early alpha rejection BEFORE lighting (saves fill-rate on thin overlapping halo fragments).
   float nearFade = smoothstep(uNearFadeM * 0.28, max(uNearFadeM, 10.0), vPuffDepth);
-  float farFade = 1.0 - smoothstep(uMaxDist * 0.74, uMaxDist, vPuffDepth);
-  float alpha = (1.0 - exp(-d0 * uDensityExtinction)) * uOpacity * clamp(vMeta.z, 0.35, 1.3) * nearFade * farFade;
-  if (alpha < 0.004) discard;
+  float farFade = 1.0 - smoothstep(uMaxDist * 0.72, uMaxDist, vPuffDepth);
+  float densityMul = clamp(vMeta.z, 0.35, 1.3);
+  float alpha = (1.0 - exp(-d0 * uDensityExtinction)) * uOpacity * densityMul * nearFade * farFade;
+  if (alpha < 0.003) discard;
 
   vec3 N = normalize(vNormalW);
   vec3 viewDir = normalize((vec4(normalize(vViewPos), 0.0) * viewMatrix).xyz);
-
-  // Analytic optical chord toward the sun through the pseudo-ellipsoid lobe (no second noise tap).
   vec3 toCamW = -viewDir;
+
+  // Analytic optical chord through the pseudo-lobe toward the sun: top/front pieces are warm
+  // and bright, thick cores and back-lit bases fall into cool blue-grey shadow.
   vec3 Lloc = normalize(vec3(dot(uSunDir, vRightW), dot(uSunDir, vUpW), dot(uSunDir, toCamW)) + vec3(0.0, 0.0, 1e-4));
-  float flatScale = uLayerKind == 2 ? 0.32 : 0.85;
-  vec3 P = vec3(p.x * flatScale, p.y * flatScale, thick * flatScale);
+  float flatScale = uLayerKind == 2 ? 0.34 : 0.92;
+  vec3 P = vec3(p.x * flatScale, p.y * flatScale, clamp(thick, 0.0, 1.0) * flatScale);
   float pl2 = min(dot(P, P), 0.96);
   float plDot = dot(P, Lloc);
   float chord = max(0.0, -plDot + sqrt(max(0.0, plDot * plDot + 1.0 - pl2)));
-  float lobeDens = 0.45 + d0 * 1.05;
-  float shadowKindScale = uLayerKind == 2 ? 0.30 : 1.0;
-  float sunTrans = exp(-chord * lobeDens * 1.95 * uSelfShadow * shadowKindScale);
+  float shadowScale = uLayerKind == 2 ? 0.18 : (uLayerKind == 1 ? 0.82 : 1.0);
+  float optical = chord * (0.75 + 1.45 * clamp(d0, 0.0, 1.3)) * uSelfShadow * shadowScale * 2.00;
+  float sunTrans = exp(-optical);
 
-  float wrap = clamp(dot(N, uSunDir) * 0.55 + 0.55, 0.0, 1.0);
+  float vertical = clamp(0.50 + 0.42 * p.y + 0.20 * thick + 0.18 * N.y, 0.0, 1.0);
+  float coreOcc = smoothstep(0.18, 0.95, d0);
+  vec3 skyAmb = uSkyColor * 1.12 + uHazeColor * 0.14;
+  vec3 bounceAmb = (uGroundColor * 1.15 + uSunColor * (uSunIntensity * 0.028)) * 0.85;
+  vec3 ambientCol = mix(bounceAmb, skyAmb, vertical) * (0.34 + 0.52 * uHemiIntensity);
+  ambientCol *= mix(1.0, uLayerKind == 2 ? 0.80 : 0.40, coreOcc) * mix(0.80, 1.08, vertical);
+
+  float ndl = dot(N, uSunDir);
+  float wrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
   float mu = dot(viewDir, uSunDir);
-  float phase = mix(envHg(mu, 0.60), envHg(mu, -0.24), 0.26);
-  float bodyPhase = 0.52 + 0.15 * min(phase, 4.0);
+  float phase = mix(envHg(mu, 0.60), envHg(mu, -0.22), 0.24);
+  float bodyPhase = 0.50 + 0.14 * min(phase, 3.6);
+  float direct = sunTrans * bodyPhase * (0.56 + 0.44 * wrap);
+  direct += 0.045 * (0.40 + 0.60 * wrap) * (1.0 - 0.40 * coreOcc);
+  ambientCol *= vec3(0.92, 0.97, 1.07);
+  vec3 col = uTint * (ambientCol + uSunColor * (uSunIntensity * 1.00 * direct));
 
-  // Sky-dome ambient + warm ground-bounce ambient, smoothly attenuated inside thick cores.
-  vec3 skyAmb = mix(uSkyColor, uHazeColor, 0.20);
-  vec3 groundAmb = uGroundColor * 1.15 + uSunColor * (uSunIntensity * 0.02);
-  float vertical = clamp(0.44 + 0.44 * p.y + 0.24 * thick, 0.0, 1.0);
-  float coreAo = mix(1.0, uLayerKind == 2 ? 0.90 : 0.54, clamp(d0, 0.0, 1.0));
-  vec3 ambientCol = mix(groundAmb, skyAmb, vertical) * (0.26 + 0.54 * uHemiIntensity) * coreAo * mix(0.78, 1.06, vertical);
-  vec3 directCol = uSunColor * (uSunIntensity * sunTrans * bodyPhase * (0.68 + 0.32 * wrap));
-  vec3 col = uTint * (ambientCol + directCol);
-
-  // Silver lining strictly from forward scattering through thin optical depth toward the sun.
-  float thinEdge = 1.0 - smoothstep(0.06, 0.38, d0);
+  // Silver lining: only thin cloud seen toward the sun catches the forward-scatter peak.
+  float thinEdge = 1.0 - smoothstep(0.05, 0.38, d0);
   float forwardPeak = envPow7(max(mu, 0.0));
-  float silver = thinEdge * forwardPeak * uSilverLining;
-  col += uSunColor * (uSunIntensity * silver * 0.85);
-  float m2 = max(mu, 0.0);
-  col += uSunColor * (uSunIntensity * m2 * m2 * m2 * m2 * (1.0 - clamp(d0, 0.0, 1.0)) * 0.08 * uSilverLining);
+  col += uSunColor * (uSunIntensity * thinEdge * forwardPeak * uSilverLining * 0.55);
+  float rim = pow(clamp(1.0 - abs(dot(N, toCamW)), 0.0, 1.0), 3.0);
+  col += skyAmb * rim * 0.18 * (uLayerKind == 2 ? 0.5 : 1.0);
 
-  // Distance haze + horizon atmospheric fusion (clouds near horizon melt into the sky).
-  float dens = uHazeDensity * 0.88 + uInCloud * 0.01;
-  float fogF = 1.0 - exp(-vPuffDepth * dens);
-  float horizonBand = exp(-abs(viewDir.y) * 22.0) * smoothstep(12000.0, 45000.0, vPuffDepth);
+  // Aerial perspective and horizon fusion.
+  float dens = uHazeDensity * (uLayerKind == 2 ? 0.80 : 0.90) + uInCloud * 0.011;
+  float fogF = 1.0 - exp(-max(vPuffDepth - 1200.0, 0.0) * dens);
+  float horizonBand = exp(-abs(viewDir.y) * 24.0) * smoothstep(10000.0, 46000.0, vPuffDepth);
   vec3 fogCol = mix(uHazeColor, uCloudFogColor, clamp(uInCloud, 0.0, 1.0));
   col = mix(col, fogCol, clamp(max(fogF, horizonBand * uHorizonFusion), 0.0, 1.0));
 
@@ -900,23 +915,156 @@ void main() {
 `;
 
 export const AIRFLOW_VERTEX = /* glsl */ `
-attribute float aAlpha;
-attribute vec3 aTint;
+attribute vec4 aSeed;
+attribute float aKind;
+uniform float uTime;
+uniform vec3 uFlow;
+uniform vec3 uAircraftWorld;
+uniform float uTurbulence;
+uniform float uTurbEnergy;
+uniform float uConveyor;
+uniform float uOpacity;
+uniform float uSeedPhase;
+varying float vSide;
+varying vec3 vColor;
 varying float vAlpha;
-varying vec3 vTint;
+
+// Analytic sweep of one streamline through mean flow + coherent eddies + wing-tip wake.
+// aKind: 0 = laminar streamline, 1 = wing-tip vortex filament, 2 = wake-eddy tracer.
+vec3 airflowCenter(
+  vec4 seed, float along, float tailS, float lenS,
+  vec3 A, vec3 R, vec3 U, float speed, float wakeAmt, float turbAmp, float vortexGain
+) {
+  float s = tailS + along * lenS;
+  float x0 = seed.x * 29.0;
+  float y0 = seed.y * 12.5;
+  float p1 = seed.w * 6.28318 + uSeedPhase;
+  vec3 baseLocal = R * x0 + U * y0 + A * s;
+  vec3 w = uAircraftWorld + baseLocal;
+
+  // Coherent eddies: nearby streamlines bend together because phases depend on world position.
+  float wavX = sin(w.y * 0.18 + s * 0.11 + uTime * 0.90) * 0.62
+    + sin(w.x * 0.07 - s * 0.19 + uTime * 1.30 + seed.w * 0.7) * 0.38;
+  float wavY = sin(w.x * 0.14 + s * 0.17 - uTime * 0.75) * 0.58
+    + cos(w.z * 0.11 - s * 0.15 + uTime * 1.10 + seed.w * 0.9) * 0.42;
+  float wavS = sin(w.y * 0.12 + w.x * 0.07 + uTime * 0.60 + p1 * 0.35) * 0.45;
+  float dx = turbAmp * wavX;
+  float dy = turbAmp * wavY;
+  float ds = turbAmp * 0.42 * wavS;
+
+  // Trailing pair of wing-tip vortices: helical rotation about each contracted, sinking core.
+  float sw = smoothstep(0.0, 9.0, s);
+  float decay = 1.0 - exp(-max(s, 0.0) / 25.0);
+  float sideCore = clamp(x0 * 0.5, -1.0, 1.0);
+  float cx = sideCore * (9.7 - 1.6 * sw);
+  float cy = -0.8 - 0.055 * max(s, 0.0);
+  vec2 d = vec2(x0 + dx - cx, y0 + dy - cy);
+  float r2 = dot(d, d);
+  float theta = sideCore * wakeAmt * vortexGain * 5.6 * decay / (0.085 * r2 + 0.8);
+  float ct = cos(theta);
+  float st = sin(theta);
+  vec2 dr = vec2(d.x * ct - d.y * st, d.x * st + d.y * ct);
+  float wx = cx + dr.x;
+  float wy = cy + dr.y;
+
+  // Downwash behind the wing, gentle upwash ahead of it.
+  float spanW = exp(-(x0 * x0) / 225.0);
+  float down = wakeAmt * 2.6 * spanW * smoothstep(0.0, 12.0, s) * exp(-max(s - 12.0, 0.0) / 65.0);
+  float up = wakeAmt * 0.75 * spanW * (1.0 - smoothstep(-8.0, 3.0, s)) * smoothstep(-28.0, -8.0, s);
+  wy += up - down;
+
+  // Wake turbulence grows behind the aircraft with ambient turbulence intensity.
+  float eddyGain = mix(1.0, 2.0, step(1.5, aKind));
+  float wakeEddy = wakeAmt * smoothstep(4.0, 18.0, s) * (0.35 + 1.1 * uTurbulence) * eddyGain;
+  wx += wakeEddy * 0.95 * sin(s * 0.27 - y0 * 0.23 - uTime * 1.6 + p1);
+  wy += wakeEddy * 1.35 * sin(s * 0.31 + x0 * 0.17 + uTime * 1.9 + p1 * 1.3);
+
+  return R * wx + U * wy + A * (s + ds);
+}
+
 void main() {
-  vAlpha = aAlpha;
-  vTint = aTint;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  float along = clamp(uv.x, 0.0, 1.0);
+  float sideSign = uv.y >= 0.0 ? 1.0 : -1.0;
+  vec3 flow = uFlow;
+  float speed = length(flow);
+  vec3 A = speed > 0.05 ? flow / speed : vec3(0.0, 0.0, 1.0);
+  vec3 U = vec3(0.0, 1.0, 0.0) - A * A.y;
+  float upLen = length(U);
+  U = upLen > 0.02 ? U / upLen : vec3(0.0, 1.0, 0.0);
+  vec3 R = normalize(cross(U, A) + vec3(1e-4, 0.0, 0.0));
+  U = normalize(cross(A, R));
+
+  float isVortex = step(0.5, aKind) * (1.0 - step(1.5, aKind));
+  float isTurb = step(1.5, aKind);
+  float wakeAmt = smoothstep(16.0, 80.0, speed);
+  float turbAmp = uTurbulence * (4.0 + 0.040 * clamp(speed, 0.0, 460.0)) * (0.62 + 0.38 * clamp(uTurbEnergy, 0.0, 1.5));
+  float wob = mix(0.40, 0.18, isVortex);
+  wob = mix(wob, 1.75, isTurb);
+  float vortexGain = mix(0.20, 1.75, isVortex);
+  float lenS = mix(26.0, 44.0, smoothstep(70.0, 360.0, speed)) * (0.84 + 0.28 * aSeed.w);
+  lenS *= mix(1.0, 1.25, isVortex);
+  float frac = fract(aSeed.z + uTime * uConveyor);
+  float headS = mix(-38.0, 58.0, frac);
+  headS = mix(headS, mix(2.0, 58.0, frac), isVortex);
+  float tailS = headS - lenS;
+  float sMid = tailS + along * lenS;
+
+  vec3 localP = airflowCenter(aSeed, along, tailS, lenS, A, R, U, speed, wakeAmt, turbAmp * wob, vortexGain);
+  vec3 localNext = airflowCenter(aSeed, min(along + 0.022, 1.0), tailS, lenS, A, R, U, speed, wakeAmt, turbAmp * wob, vortexGain);
+  vec3 localPrev = airflowCenter(aSeed, max(along - 0.022, 0.0), tailS, lenS, A, R, U, speed, wakeAmt, turbAmp * wob, vortexGain);
+  vec3 tangent = normalize(localNext - localPrev + vec3(1e-5, 0.0, 0.0));
+  vec3 centerW = (modelMatrix * vec4(localP, 1.0)).xyz;
+  vec3 toCam = cameraPosition - centerW;
+  float dist = length(toCam);
+  vec3 viewDir = toCam / max(dist, 1e-4);
+  vec3 sideAxis = cross(tangent, viewDir);
+  float sideLen = length(sideAxis);
+  sideAxis = sideLen > 0.001 ? sideAxis / sideLen : normalize(cross(tangent, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
+  float halfW = clamp(dist * 0.00135, 0.035, 1.4) * (0.72 + 0.55 * aSeed.w) * mix(1.0, 1.25, isVortex);
+  vec3 worldP = centerW + sideAxis * sideSign * halfW;
+  gl_Position = projectionMatrix * viewMatrix * vec4(worldP, 1.0);
+
+  // Colour reads the local flow: cyan/teal core, pale-cyan vortex turns, amber turbulence.
+  float x0 = aSeed.x * 29.0;
+  float y0 = aSeed.y * 12.5;
+  float decay = 1.0 - exp(-max(sMid, 0.0) / 25.0);
+  float sideCore = x0 >= 0.0 ? 1.0 : -1.0;
+  float cx = sideCore * (9.7 - 1.6 * smoothstep(0.0, 9.0, sMid));
+  float cy = -0.8 - 0.055 * max(sMid, 0.0);
+  vec2 d = vec2(x0 - cx, y0 - cy);
+  float swirl = isVortex * wakeAmt * mix(0.35, 1.0, decay);
+  swirl += (1.0 - isVortex) * clamp(wakeAmt * decay * 0.40 / (0.085 * dot(d, d) + 0.8), 0.0, 1.0);
+  float p1 = aSeed.w * 6.28318 + uSeedPhase;
+  float waveArg = uAircraftWorld.y * 0.12 + uAircraftWorld.x * 0.07 + sMid * 0.12 + uTime * 0.8 + p1;
+  float heatBase = uTurbulence * (0.35 + 0.22 * sin(waveArg)) * (0.80 + 0.30 * clamp(uTurbEnergy, 0.0, 1.5));
+  float heatTurb = clamp(0.55 + 0.45 * sin(waveArg * 1.3), 0.0, 1.0) * smoothstep(0.02, 0.25, uTurbulence);
+  float heat = clamp(mix(heatBase, heatTurb, isTurb), 0.0, 1.0);
+  vec3 laminar = mix(vec3(0.16, 0.55, 0.98), vec3(0.15, 0.86, 0.98), smoothstep(40.0, 340.0, speed));
+  vec3 col = mix(laminar, vec3(0.80, 0.97, 1.0), swirl * mix(0.45, 0.92, isVortex));
+  col = mix(col, vec3(1.0, 0.52, 0.12), heat * 0.86);
+  float pulse = pow(0.5 + 0.5 * sin((along * 2.1 - (uTime * (uConveyor * 4.2) + aSeed.w * 0.6)) * 6.28318), 3.0);
+  float sFade = smoothstep(-39.0, -29.0, sMid) * (1.0 - smoothstep(43.0, 59.0, sMid));
+  float tipFade = smoothstep(0.0, 0.08, along) * (1.0 - smoothstep(0.90, 1.0, along));
+  float kindAlpha = mix(0.78, 1.0, isVortex);
+  kindAlpha = mix(kindAlpha, 0.95, isTurb);
+  vSide = sideSign;
+  vColor = col * (0.86 + 0.30 * pulse);
+  vAlpha = uOpacity * kindAlpha * sFade * tipFade * (0.55 + 0.45 * pulse) * (0.82 + 0.26 * clamp(heat + isVortex * 0.35, 0.0, 1.0));
 }
 `;
 
 export const AIRFLOW_FRAGMENT = /* glsl */ `
 precision highp float;
+varying float vSide;
+varying vec3 vColor;
 varying float vAlpha;
-varying vec3 vTint;
 void main() {
-  gl_FragColor = vec4(vTint * vAlpha, 1.0);
+  float edge = 1.0 - abs(vSide);
+  float soft = smoothstep(0.0, 0.85, edge);
+  float core = smoothstep(0.25, 0.92, edge);
+  float alpha = vAlpha * soft * (0.42 + 0.58 * core);
+  vec3 col = vColor * (0.82 + 0.30 * core) + vec3(0.10, 0.10, 0.08) * core;
+  gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }
 `;
 

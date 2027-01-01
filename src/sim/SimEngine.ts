@@ -774,7 +774,7 @@ export class SimEngineImpl implements SimEngine {
     const tv = computeThrustVector(this.actuators.tvcPitchDeg, this.actuators.tvcYawDeg, this.thrustSmoothN, this.config);
     const thrustBody = tv.vectorBodyN;
     const thrustMoment = computeThrustMoment(thrustBody, this.config);
-    const burnKg = fuelFlowKgPerS(this.thrustSmoothN, this.afterburner01, this.config) * dtS;
+    const burnKg = fuelFlowKgPerS(this.thrustSmoothN, this.afterburner01, this.config, preSnap.mach) * dtS;
     const massStart = Math.max(1, this.dryMassKg + this.fuelKg);
     const inertiaStart = this.currentInertia(massStart);
 

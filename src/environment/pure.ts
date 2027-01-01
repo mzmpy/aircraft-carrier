@@ -173,17 +173,17 @@ export const CLOUD_LAYERS: readonly CloudLayerSpec[] = [
   {
     id: 'low', altitudeM: 2300, halfThicknessM: 1050, cellM: 9000, coverage: 0.5,
     radiusMinM: 2200, radiusMaxM: 4200, driftX: 7, driftZ: -3,
-    strength: 0.9, shadowWeight: 0.85, puffs: 9, opacity: 0.92, viewRadiusM: 52000,
+    strength: 0.9, shadowWeight: 0.85, puffs: 14, opacity: 0.92, viewRadiusM: 52000,
   },
   {
     id: 'mid', altitudeM: 5500, halfThicknessM: 720, cellM: 14000, coverage: 0.42,
     radiusMinM: 4200, radiusMaxM: 7800, driftX: 11, driftZ: -5,
-    strength: 0.74, shadowWeight: 0.45, puffs: 6, opacity: 0.72, viewRadiusM: 72000,
+    strength: 0.74, shadowWeight: 0.45, puffs: 9, opacity: 0.72, viewRadiusM: 72000,
   },
   {
     id: 'high', altitudeM: 10000, halfThicknessM: 440, cellM: 26000, coverage: 0.42,
     radiusMinM: 7000, radiusMaxM: 13000, driftX: 16, driftZ: -8,
-    strength: 0.62, shadowWeight: 0.14, puffs: 4, opacity: 0.5, viewRadiusM: 98000,
+    strength: 0.62, shadowWeight: 0.14, puffs: 5, opacity: 0.5, viewRadiusM: 98000,
   },
 ];
 

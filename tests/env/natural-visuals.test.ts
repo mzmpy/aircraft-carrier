@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  createEnvironment, ENV_VISUAL_TUNING, TERRAIN_PROCEDURAL_LABEL, TERRAIN_TIERS,
+  AIRFLOW_RIBBON_SEGMENTS, createEnvironment, ENV_VISUAL_TUNING, TERRAIN_PROCEDURAL_LABEL, TERRAIN_TIERS,
 } from '../../src/environment/index';
 import type { EnvironmentHandle, QualityTier } from '../../src/shared/contracts';
 import { QUALITY_TIER_SPECS } from '../../src/shared/contracts';
@@ -84,7 +84,9 @@ describe('natural environment rendering — coordinates and contract invariants'
       );
       const dome = findMesh(handle.root, 'env-sky-dome').geometry;
       const domeTris = dome.index!.count / 3;
-      expect(stats.triangles).toBe(terrainTris + 64 + domeTris + stats.cloudBillboards * 2);
+      expect(stats.triangles).toBe(
+        terrainTris + 64 + domeTris + stats.cloudBillboards * 2 + stats.airflowStreaks * AIRFLOW_RIBBON_SEGMENTS * 2,
+      );
 
       const ocean = findMesh(handle.root, 'env-ocean-disc');
       const mat = ocean.material as THREE.ShaderMaterial;

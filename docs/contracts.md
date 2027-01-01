@@ -251,6 +251,12 @@ export interface PropulsionAssumptions {
   thrustRamMachGainPerMach: number;    // SIM ram recovery gain per Mach above 0.8 (0.18)
   thrustLapseMinFactor: number;        // SIM lower clamp of lapse factor
   thrustLapseMaxFactor: number;        // SIM upper clamp of lapse factor
+  highMachBoostStartMach: number;      // SIM WHAT-IF: Mach where combined-cycle augmentation begins (1.9)
+  highMachBoostFullMach: number;       // Mach where augmentation reaches its maximum (2.6)
+  highMachBoostFadeStartMach: number;  // Mach where augmentation starts fading toward 1 (6.85)
+  highMachBoostFadeEndMach: number;    // Mach where augmentation is back to 1 (7.45)
+  highMachThrustMultiplier: number;    // WHAT-IF max thrust multiplier above lapse-limited thrust (8.0)
+  highMachTsfcScale: number;           // WHAT-IF fuel-flow scale while augmented (0.2)
   tvcMaxPitchDeg: number;              // SIM P2 TVC pitch actuator limit (+15)
   tvcMaxYawDeg: number;                // SIM simplified lateral vectoring limit (+10); real 2D nozzle yaw authority unproven
   tvcThrustCosLoss: boolean;           // true -> thrust force vector projected with cos losses
@@ -294,6 +300,8 @@ export const DEFAULT_AIRCRAFT_CONFIG: AircraftConfig = {
     idleThrustFraction: 0.06, afterburnerMinThrottle: 0.85, spoolTimeConstantS: 1.6,
     tsfcDryKgPerNPerS: 0.000027, tsfcAbKgPerNPerS: 0.00006,
     thrustLapseDensityExponent: 0.55, thrustRamMachGainPerMach: 0.18, thrustLapseMinFactor: 0.12, thrustLapseMaxFactor: 1.35,
+    highMachBoostStartMach: 1.9, highMachBoostFullMach: 2.6, highMachBoostFadeStartMach: 6.85, highMachBoostFadeEndMach: 7.45,
+    highMachThrustMultiplier: 8.0, highMachTsfcScale: 0.2,
     tvcMaxPitchDeg: 15, tvcMaxYawDeg: 10, tvcThrustCosLoss: true
   },
   actuator: { surfaceRateDegPerS: 90, splitRateDegPerS: 60, tvcRateDegPerS: 45, gearTransitTimeS: 10 }

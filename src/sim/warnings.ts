@@ -7,7 +7,7 @@ export const WARNING_THRESHOLDS = Object.freeze({
   betaHighDeg: 15,
   positiveGLimit: 6.0,
   negativeGLimit: -3.0,
-  machHigh: 2.2,
+  machHigh: 7.0,
   altitudeFloorAglM: 150,
   altitudeCeilingMslM: 20000,
   fuelLowFraction: 0.15,

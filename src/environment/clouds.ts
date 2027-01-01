@@ -58,6 +58,8 @@ const QUAD_INDEX = new Uint16Array([0, 1, 2, 0, 2, 3]);
 
 function makeCloudMaterial(shared: EnvUniforms, layerIndex: number, opacity: number, maxDist: number): THREE.ShaderMaterial {
   const layer = CLOUD_LAYERS[layerIndex];
+  const streakLen = Math.max(1e-4, Math.hypot(layer.driftX, layer.driftZ));
+  const streakDir = new THREE.Vector3(layer.driftX / streakLen, 0, layer.driftZ / streakLen);
   const tint = layer.id === 'high' ? new THREE.Color(0.96, 0.97, 1.0)
     : layer.id === 'mid' ? new THREE.Color(1.0, 0.99, 0.97)
       : new THREE.Color(1.0, 0.995, 0.985);
@@ -78,6 +80,7 @@ function makeCloudMaterial(shared: EnvUniforms, layerIndex: number, opacity: num
       uInCloud: shared.uInCloud,
       uTime: shared.uTime,
       uDetailScale: shared.uDetailScale,
+      uStreakDir: { value: streakDir },
       uOpacity: { value: opacity * ct.opacityScale[layerIndex] },
       uMaxDist: { value: maxDist },
       uNearFadeM: { value: ct.nearFadeMeters[layerIndex] },
@@ -372,54 +375,57 @@ export class CloudSystem {
           let density = c.strength;
 
           if (layer.id === 'low') {
-            // Cumulus congestus: flat condensation base, overlapping lobes, taller core tower.
+            // Cumulus congestus: many smaller domed lobes rising from one condensation base.
+            // A tall core tower + golden-angle shoulder lobes + low ragged flanks give a
+            // billowing silhouette instead of a few giant overlapping cards.
             const isCore = k === 0;
-            const ang = isCore ? h(1) * Math.PI * 2 : k * 2.3999632 + h(1) * 0.65;
-            const ringFrac = isCore ? 0.05 * h(2) : (0.14 + 0.36 * Math.sqrt(h(2))) * (k % 3 === 0 ? 0.8 : 1.0);
-            ox = Math.cos(ang) * ringFrac * c.radiusM;
-            oz = Math.sin(ang) * ringFrac * c.radiusM;
-            const baseY = layer.altitudeM - layer.halfThicknessM * 0.78;
-            const span = layer.halfThicknessM * 1.78;
-            const ringT = Math.min(1, ringFrac / 0.5);
-            const topFrac = isCore ? 0.84 + 0.12 * h(3) : 0.80 - 0.38 * ringT + 0.14 * (h(3) - 0.5);
-            const bottomFrac = 0.02 + 0.05 * ringT + 0.05 * h(6);
-            const bottomY = baseY + span * bottomFrac;
-            const topY = baseY + span * Math.max(bottomFrac + 0.22, topFrac);
-            const bodyH = Math.max(260, topY - bottomY);
-            const halfW = c.radiusM * (0.27 + 0.15 * h(4)) * (isCore ? 1.12 : 1.0);
+            const u = perCluster > 1 ? (k - 0.5) / (perCluster - 1) : 0;
+            const ang = k * 2.3999632 + h(1) * 0.85;
+            const radial = isCore ? 0.035 * h(2) : Math.min(0.74, 0.10 + 0.62 * Math.pow(u, 0.72)) * (0.86 + 0.20 * h(2));
+            ox = Math.cos(ang) * radial * c.radiusM;
+            oz = Math.sin(ang) * radial * c.radiusM;
+            const columnH = Math.max(460, c.thicknessM * 1.50);
+            const baseY = layer.altitudeM - c.thicknessM * 0.62;
+            const domeH = Math.pow(Math.max(0, 1 - Math.pow(radial / 0.78, 1.65)), 0.62);
+            const topFrac = isCore ? 0.96 + 0.04 * h(3) : clamp01(0.32 + 0.62 * domeH * (0.80 + 0.26 * h(3)));
+            const bottomFrac = isCore ? 0.0 : 0.006 + 0.032 * h(6);
+            const bottomY = baseY + columnH * bottomFrac;
+            const topY = baseY + columnH * Math.max(bottomFrac + 0.24, topFrac);
+            const bodyH = Math.max(300, topY - bottomY);
+            const halfW = c.radiusM * ((isCore ? 0.28 : 0.125 + 0.125 * h(4)) * (1.08 - 0.25 * radial));
             sx = halfW * 2;
-            sy = (bodyH / 0.76);
+            sy = bodyH * 1.10;
             by = (bottomY + topY) * 0.5;
-            density = c.strength * (isCore ? 1.12 : 0.82 + 0.26 * h(7));
+            density = c.strength * (isCore ? 1.10 : 0.80 + 0.28 * h(7));
           } else if (layer.id === 'mid') {
-            // Altocumulus: broad, overlapping, gently undulating sheet elements.
-            const ang = k * 2.3999632 + h(1) * 0.8;
-            const rad = (0.10 + 0.48 * Math.sqrt(h(2))) * c.radiusM;
-            ox = Math.cos(ang) * rad;
-            oz = Math.sin(ang) * rad * 0.82;
-            const halfW = c.radiusM * (0.36 + 0.20 * h(4));
-            const baseY = layer.altitudeM - layer.halfThicknessM * 0.56;
-            const span = layer.halfThicknessM * 1.12;
-            const bottomFrac = 0.04 + 0.18 * h(6);
-            const topFrac = 0.56 + 0.38 * h(3);
-            const bottomY = baseY + span * bottomFrac;
-            const topY = baseY + span * Math.max(bottomFrac + 0.16, topFrac);
-            sx = halfW * 2;
-            sy = Math.max(220, (topY - bottomY) / 0.78);
-            by = (bottomY + topY) * 0.5;
-            density = c.strength * (0.76 + 0.3 * h(7));
-          } else {
-            // Cirrus: wind-aligned elongated filaments rather than vertical puffs.
-            const along = (h(1) * 2 - 1) * 0.68 * c.radiusM;
-            const across = (h(2) * 2 - 1) * 0.26 * c.radiusM;
+            // Altocumulus: a patchwork sheet of smaller, flatter, ragged cloudlets aligned with
+            // the layer wind and gently draped over a soft central ridge.
+            const u = perCluster > 1 ? (k + 0.5) / perCluster : 0.5;
+            const ang = k * 2.3999632 + h(1) * 1.10;
+            const radial = 0.16 + 0.76 * Math.sqrt(u) * (0.84 + 0.22 * h(2));
+            const along = Math.cos(ang) * radial * c.radiusM * 0.96;
+            const across = Math.sin(ang) * radial * c.radiusM * 0.64;
             ox = along * wdx - across * wdz;
             oz = along * wdz + across * wdx;
-            const halfW = c.radiusM * (0.44 + 0.24 * h(4));
+            const halfW = c.radiusM * (0.125 + 0.105 * h(4)) * (1.08 - 0.14 * radial);
+            const height = c.thicknessM * (0.52 + 0.56 * h(6)) * (0.74 + 0.36 * (1 - radial));
+            sx = halfW * 2;
+            sy = Math.max(220, height * 1.12);
+            by = layer.altitudeM + (h(3) - 0.5) * c.thicknessM * 0.34 - radial * c.thicknessM * 0.12;
+            density = c.strength * (0.72 + 0.30 * h(7));
+          } else {
+            // Cirrus: overlapping, wind-aligned fibrous veils stretched into long sheared bands.
+            const tAlong = perCluster > 1 ? (k + 0.5) / perCluster - 0.5 : 0;
+            const along = tAlong * 1.5 * c.radiusM + (h(1) - 0.5) * 0.24 * c.radiusM;
+            const across = (h(2) - 0.5) * 0.42 * c.radiusM;
+            ox = along * wdx - across * wdz;
+            oz = along * wdz + across * wdx;
+            const halfW = c.radiusM * (0.26 + 0.14 * h(4));
             const halfH = halfW * (0.085 + 0.055 * h(6));
             sx = halfW * 2;
-            sy = halfH * 2;
-            by = layer.altitudeM + (h(3) - 0.5) * 0.72 * c.thicknessM;
-            density = c.strength * (0.65 + 0.35 * h(7));
+            sy = Math.max(280, halfH * 2.5);
+            by = layer.altitudeM + (h(3) - 0.5) * c.thicknessM * 0.40;
+            density = c.strength * (0.66 + 0.34 * h(7));
           }
 
           records.push({

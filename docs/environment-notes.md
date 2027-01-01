@@ -109,9 +109,9 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 ### 6.1 三层云团（离散椭球簇 + 抖动网格）
 | 层 | 形态 | 中心高度 | 半厚 | 网格 | 覆盖率 | 半径 | 漂移 (x,z) m/s | 核心强度 | 云影权重 | 每簇 puff | billboard 不透明度 | 可视半径 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| low | 积云/层云 | 2300 m | 1050 m | 9 km | 0.50 | 2.2–4.2 km | (+7, −3) | 0.90 | 0.85 | 9 | 0.92 | 52 km |
-| mid | 高积云片 | 5500 m | 720 m | 14 km | 0.42 | 4.2–7.8 km | (+11, −5) | 0.74 | 0.45 | 6 | 0.72 | 72 km |
-| high | 卷云带 | 10000 m | 440 m | 26 km | 0.42 | 7–13 km | (+16, −8) | 0.62 | 0.14 | 4 | 0.50 | 98 km |
+| low | 积云/层云 | 2300 m | 1050 m | 9 km | 0.50 | 2.2–4.2 km | (+7, −3) | 0.90 | 0.85 | 14 | 0.92 | 52 km |
+| mid | 高积云片 | 5500 m | 720 m | 14 km | 0.42 | 4.2–7.8 km | (+11, −5) | 0.74 | 0.45 | 9 | 0.72 | 72 km |
+| high | 卷云带 | 10000 m | 440 m | 26 km | 0.42 | 7–13 km | (+16, −8) | 0.62 | 0.14 | 5 | 0.50 | 98 km |
 
 高度包络：low 1250–3350 m、mid 4780–6220 m、high 9560–10440 m，落在需求给的低/中/高三个高度带内。每格（ix, iz）由 `hashInt2` 决定有无与中心抖动、半径、厚度、强度（纯函数 `cloudClusterAt`，±1 邻格足以覆盖最大半径）。**漂移是确定性常数**（层风），不依赖运行时风配置，因为 `sampleCloudDensityWorld` 合同签名不带 WindConfig；文档在此明示。
 
@@ -138,17 +138,18 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 - 地形 shader 读取一张 **CPU 烘焙的 RGBA8 贴图**：high 256² 覆盖 110 km，medium 128² 覆盖 90 km，low 无。烘焙用**同一簇列表、同一漂移、同一太阳投影**做椭圆 splat（累加 `1−Π(1−d)`）；与解析函数只差边界块状噪声（贴图用光滑椭球核，省 CPU）。贴图中心 snap 到 4 km 网格；在（中心变化 ∨ |ΔsunEl|>1.2° ∨ 时间超过 0.75 s ∨ 时间回退）时重烘（high 256² 实测烘焙开销在 Node 下 <1 ms 量级；未单独计时）。地形片元 `uv=(worldXZ−center)/size+0.5`，边缘 6% 淡出，直接光乘 `(1 − 0.7·shadow)`。`flags.cloudShadows=false` 或低档 → 强度 0（不烘焙）。
 - 局限：云影是"云层中心高度切片"的近似，不含云体自阴影、不含体积积分与地形互投；日出日落时投影拉长但用同一半径（无椭圆拉伸）。
 
-## 7. 相对气流与共享风场（`airflow.ts`）
+## 7. 相对气流与共享风场（`airflow.ts`，2026-12-31 晚重写；详见 §14）
 
-- **示踪体积**：以飞机 CG 为中心的机体相对盒，半尺寸 `(72, 26, 72) m`；最多 `AIRFLOW_MAX_STREAKS = 1600` 条；各档实际条数 = `QUALITY_TIER_SPECS[tier].airflowStreaks`（1600 / 900 / 400）。
-- 初值：`mulberry32(seed ^ 0x9e3779b9)` 在盒内均匀取点（全部 1600 个都预生成，切档时不需要新随机数）。
-- 每帧积分（相对飞机系）：`d(rel)/dt = −velocityAir + gustOffset_i`，`dt = clamp(renderDeltaS, 0, 0.1)`；越界按盒尺寸取模回绕（wrap，不产生跳帧闪烁）。`velocityAir = FlightState.velocityAirWorldMps = vGround − wind(aircraft)`（应用传入）。
-- **gustOffset_i**：用共享 `sampleWindField(worldPos_i, timeSimS, cfg).gustVelocityWorldMps` 逐粒子采样，其中 `cfg = { ...envWindConfig, turbulence: input.wind.turbulenceIntensity }`（湍流强度始终跟随传入的 WindSample；seed/盛行风分量来自 `createEnvironment({windConfig})`）。随后**去均值并锚定**：`gustOffset_i = g_i − mean(g) + input.wind.gustVelocityWorldMps`。因此
-  - `turbulence = 0`（或 wind.enabled=false）时 `g_i ≡ 0`、`wind.gust ≡ 0` → 所有条带共享**精确** `−velocityAir`，`meanRelativeFlowWorldMps = −velocityAir`（测试 1e-6）；
-  - 有湍流时 `meanRelativeFlowWorldMps = −velocityAir + input.wind.gustVelocityWorldMps` **精确成立**（测试 1e-4）；局部差异来自共享风场在各粒子位置的阵风差。
-  - 注：运行时若 sim 通过 `setWindConfig` 改了盛行风/seed，环境只在创建时拿到 windConfig；此时局部阵风形态仍按旧 seed/盛行风，但幅度跟随 turbulenceIntensity，均值锚定到传入的 gust。**这是已知限制**（合同 update 输入不含 WindConfig）。建议应用在 wind 配置变化后重建环境或接受该近似。
-- 渲染：`LineSegments`（1 draw call，additive、`depthWrite:false`、`toneMapped:false`），每条 2 顶点：尾端 alpha 0.02、头端 1.0；长度 `clamp(|relVel|·0.06, 1.5, 18) m`（空速越大划痕越长）；方向严格沿 `relVel`（相对气流方向）。颜色：层流青 `(0.22,0.72,0.95)`，当局部阵风相对飞机处阵风偏差大（归一化到 `12·turbulence·0.8`）时向琥珀 `(1.0,0.62,0.22)` 过渡 → 湍流/阵风可读。`flags.airflow=false` 时 mesh 隐藏、`airflowStreaks=0`、均值归零。
-- **诚实性**：无独立随机箭头；静止悬停有风时（vGround=0）`velocityAir=−wind`，条带顺风流动；高空风已含在 `velocityAir` 中（因为它是相对空气速度）；湍流只来自共享风场采样。条带是相对风示意（UI 文案由 t7 固定标注 `气流为相对风场示意`）。
+- **形态**：由短线段 `LineSegments` 粒子改为**连续流线带（ribbon）**——每条流线是由 14 段四边形组成的 instanced camera-facing 带，仍是 1 个 draw call；`AIRFLOW_MAX_STREAKS = 1600`、各档条数 = `QUALITY_TIER_SPECS[tier].airflowStreaks`（1600 / 900 / 400）不变。
+- **三种角色**（每 10 条按 6/3/1 交错，低档 400 条也保持同比例；种子由 `mulberry32` 生成，确定性）：
+  - `aKind=0` 层流流线：横向 ±18 m、垂向 ±8.5 m 的均匀种子；轻微随湍流起伏，绕过机体并在机翼后方下洗。
+  - `aKind=1` 翼尖涡丝（30%）：种子聚在两处涡核 `(±9.7, −0.8) m` 周围 0.35–3.2 m 半径内，只在机体后 `s∈[2, 58] m` 出现；顶点 shader 让流线绕向内收缩（9.7→8.1 m）且下沉的涡核旋转（左右反向），射流衰减 `1−exp(−s/25)`，读作一对尾随涡管。
+  - `aKind=2` 尾流紊流示踪（10%）：更大的湍流与尾流涡摆幅；湍流强度 > 0 时逐渐转为琥珀色。
+- **解析流场**：`airflowCenter()` 在相对风系中直接给出流线位置（不再做逐帧积分/回绕）：`均匀流 (−velocityAir + 阵风锚定)` + 基于世界位置相位的一致性涡波（相邻流线一起弯曲）+ 翼尖涡旋转 + 机翼后下洗/机前上洗 + 尾流涡。流线随 `uConveyor` 从机前向机后（或顺相对风）连续推进并循环；ribbon 宽度为视角距离的 ~0.00135 倍（clamp 0.035–1.4 m），横向软边在片元中抗锯齿。
+- **均值统计（保持合同）**：`meanRelativeFlowWorldMps = −velocityAir + input.wind.gustVelocityWorldMps`（有湍流）或 `= −velocityAir`（turbulence=0 或 wind.enabled=false）——与旧实现同一锚定规则，`tests/env/handle.test.ts` 的 1e-6 / 1e-4 断言继续通过。另以 24 个探针在世界坐标采样共享 `sampleWindField`（cfg 的 seed/盛行风来自创建时 `windConfig`，turbulence 跟随输入），把去均值 RMS 归一化为 `uTurbEnergy`，调制流线摆幅与暖色；**该探针只影响局部形态，不改均值**。运行时 `setWindConfig` 改 seed/盛行风的环境层限制仍在（§7 旧注）。
+- **颜色/不透明度**：层流 青→青蓝（随空速 40→340 m/s 变亮）；涡丝 浅青白（`swirl` 提高亮度）；紊流示踪及湍流念波向琥珀 `(1.0, 0.52, 0.12)` 混合。`uOpacity=0.58`，端部淡出、脉冲沿流线流动。`flags.airflow=false` 时 mesh 隐藏、`airflowStreaks=0`、均值归零、实例数为 0。
+- **记账更新**：流线带是三角形，`getStats().triangles` 现在包含 `airflowStreaks × 14 × 2`（见 §8.2）；`drawCallEstimate` 仍按气流开/关 +1。
+- **诚实性/限制**：这是**相对风场的示意性流场**（合成涡与一致性起伏），不是 CFD/RANS 或机体表面压力解；流线会穿过机体体积（片元深度测试会把被不透明机体遮住的部分挡掉，但几乎不与机体表面求交/绕流）；涡核位置与强度是视觉化参数，不是 J-36 实测。
 
 ## 8. 画质档位与成本
 
@@ -159,7 +160,7 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 | 云层 | low+mid+high（3） | low+mid+high（3） | low+high（2） |
 | puff 倍率 / 可视半径倍率 | 1.0 / 1.0 | 0.72 / 0.82 | 0.45 / 0.66 |
 | 云影贴图 | 256² / 110 km | 128² / 90 km | 关闭 |
-| 气流条带 | 1600 | 900 | 400 |
+| 气流流线带（每条 14 段四边形） | 1600 | 900 | 400 |
 | 方向光阴影贴图 | 2048² | 1024² | 512²（阴影相机 ±60 m） |
 | 建议 pixelRatio 上限 | 1.75 | 1.25 | 1.0（由应用设置 renderer） |
 | `cloudDetailScale`（合同字段） | 1.0 | 0.72 | 0.45（本 lane 的 puffMul 与之一致） |
@@ -170,12 +171,14 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 
 | 档位 | 三角形（解析式） | drawCallEstimate | 云层 | billboard 实例 | 气流条带 | envMaxTriangles / 占比 | envMaxDrawCalls / 占比 |
 |---|---|---|---|---|---|---|---|
-| high | 97,370 | 10 | 3 | 1,085 | 1,600 | 450,000 / 21.6% | 65 / 15.4% |
-| medium | 63,006 | 10 | 3 | 495 | 900 | 240,000 / 26.3% | 45 / 22.2% |
-| low | 33,536 | 9 | 2 | 160 | 400 | 120,000 / 27.9% | 30 / 30.0% |
+| high | 143,276 | 10 | 3 | 1,638 | 1,600 | 450,000 / 31.8% | 65 / 15.4% |
+| medium | 88,776 | 10 | 3 | 780 | 900 | 240,000 / 37.0% | 45 / 22.2% |
+| low | 44,864 | 9 | 2 | 224 | 400 | 120,000 / 37.4% | 30 / 30.0% |
+
+> 以上数值为 2026-12-31 晚升级后由 `createEnvironment(...).getStats()` 在默认输入（seed 20251028、全部 flags 开）下实测；旧版 97,370 / 63,006 / 33,536 是气流仅线段的旧口径。
 
 **统计口径**（与合同 "non-shadow-pass geometry triangles incl. instances" 一致）：
-- `triangles = 天空穹顶 2,208 + 地形各环（顶面格 + 裙边三角形）+ 海面圆盘 64 + 2 × 当前可见云实例数`。不含：方向光阴影 pass、PMREM 烘焙、气流 `LineSegments`（线，不是三角形）、机体模型与任何应用层对象。实例云每 puff 2 三角形（1 四边形）。
+- `triangles = 天空穹顶 2,208 + 地形各环（顶面格 + 裙边三角形）+ 海面圆盘 64 + 2 × 当前可见云实例数 + 28 × 当前可见气流条带数`（每条流线带 14 段 × 2 三角 = 28；气流关闭或不可见时为 0）。不含：方向光阴影 pass、PMREM 烘焙、机体模型与任何应用层对象。实例云每 puff 2 三角形（1 四边形）。`tests/env/natural-visuals.test.ts` 断言该等式逐档成立。
 - 分档地形三角形：high 92,928（ring0 52,480 含裙 1,280；ring1 19,200 含裙 768；ring2 19,200 含裙 768；ring3 2,048）；medium 59,744；low 30,944。
 - `drawCallEstimate = 1（天空）+ (1 + 环数 4)（地形 4 个 mesh，即使被 discard 仍各 1 次）+ 1（海面）+ 可见云层数 +（气流开 ? 1 : 0）` → high/medium 10、low 9（全开）。不含阴影 pass、PMREM、应用对象。**这是解析式上界**：实际 `renderer.info.render.calls` 还会含方向光阴影 pass 与机体 draw calls，故验收时应以"环境自身 draw 预算"对比。
 - 实测随相机位置/时间略有变化（进入可视范围的云簇数）；地形三角形数恒定。billboard 数统计的是**可见且 clouds 开**的实例数（clouds 关时 cloudLayers/cloudBillboards 都报 0）。
@@ -224,15 +227,15 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 
 1. 天空颜色是随高度/太阳高度插值的艺术化关键帧（非积分散射）；雾霾是单一消光系数 Beer–Lambert，无高度分层积分与多次散射；太阳光强/半球光强为经验曲线。
 2. 星点/云形/地形细节/盐湖裂纹/标定纹全是 GLSL hash 噪声，无贴图（唯一 DataTexture 是云影烘焙结果与 1×1 占位）。
-3. 云是**椭球簇 + billboard 面片**（每簇 2–13 个 puff 视档位），不是体积 raymarch：簇内没有真实视差/自阴影；层内排序正确，**层间只按高度固定 renderOrder**（当相机位于两层之间且二者屏幕重叠时顺序是近似的）；入云检测用光滑椭球（含块状噪声）而可见边缘由 billboard 噪声决定 → 边界处可能提前/滞后 1 个 puff 宽度。
+3. 云是**椭球簇 + billboard 面片**（每簇低/中/高 14/9/5 个 puff 视档位，2026-12-31 晚起；puff 更小更多），不是体积 raymarch：簇内没有真实视差，只有着色器里的解析伪法线/弦长自阴影；层内排序正确，**层间只按高度固定 renderOrder**（当相机位于两层之间且二者屏幕重叠时顺序是近似的）；入云检测用光滑椭球（含块状噪声）而可见边缘由 billboard 噪声决定 → 边界处可能提前/滞后 1 个 puff 宽度。
 4. 云影 = 云层中心高度切片的椭圆 splat 投影；无椭圆拉伸/云体自阴影/地形互投。
 5. 地形是共享合同的合成高度场（干盐湖 40 m、山最高约 3.6 km、东岸 22 km 外海盆 −145 m），**不是任何真实地点**；4 圈 LOD 用 discard+裙边+polygonOffset 遮缝，不是严格无 T 接缝；环重建时（跨 snap）可能有一次性 CPU 尖峰（Node 实测最大 ~5 ms）；曲率下沉只在 ring2/ring3 且 d>25 km 起算，参考中心是 ring2 的 snap 中心（≈相机 1.2 km 内）。
 6. 海面是 y=0 的平圆盘（无曲率下沉/真实海浪/白浪），只在东侧海盆可见；无海底折射/浅水色。
-7. 气流：局部阵风形态取决于创建时的 windConfig（见 §7 限制）；无地形绕流/翼尖涡/机体遮挡；粒子是相对风示意，不与机体表面求交；均值锚定是工程近似（保证统计与风样本一致）。
+7. 气流（2026-12-31 晚重写）：合成相对流场 + 解析翼尖涡 + 一致性起伏的连续流线带，非 CFD/非机体表面绕流；流线可穿过机体体积（片元深度测试挡住不透明机体后的部分）；局部阵风探针形态取决于创建时的 windConfig（见 §7 限制）；均值锚定是工程近似（保证统计与风样本一致）。
 8. PMREM 只反映简化渐变天空（不含云、地形、太阳圆盘），反射色温随太阳高度/档位更新；节流可能让反射滞后 ≤30 帧。
 9. 没有体积雾/上帝光/SSAO/泛光/镜头光晕/雨雪；没有屏幕后处理链（应用可自行加）。
 10. 曝光/色调映射由应用设置（建议 ACESFilmic、exposure 1.05、SRGB）；本 lane 不修改 renderer 全局设置。
-11. 无真实 GPU 验证（§9）。
+11. 真实 GPU 验证：本轮（2026-12-31 晚）无法启动无头浏览器（`msedge --headless=new` 在本机沙箱以 `0x80000003` 退出），**新 shader 未在 WebGL 驱动中实际编译/截图**；已用 glslang（SPIR-V 310 es 语义，含 uniform block 包装）对四个新 shader 做离线语法/类型编译通过，并用 Node 端 CPU 逐像素镜像（§14）检查观感。真实 WebGL2 编译与截图仍待有浏览器权限的环境补做（§9）。
 
 ## 12. 集成注意事项（t8 / t7）
 
@@ -246,6 +249,8 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 - 预览页 `/env/preview.html` 可随时用于手动/自动视觉回归（见 §9 参数）。
 
 ## 13. 地面、水域与云层自然真实感升级（2026-12-31）
+
+> 历史小节：描述当天中午那轮提交的状态。随后当晚的 §14 又重写了云瓣分布/云着色与气流流线带，**云层实例数、云着色与 triangles 口径以 §14 为准**；地面/水域/天空公式未再改。
 
 ### 13.1 结构、接口与性能不变量
 
@@ -315,18 +320,46 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 ### 13.7 本轮验证与边界（诚实记录）
 
 - **类型与构建**：`npm run typecheck` 与 `npm run build` 均 exit 0（生产 bundle 仍只有既有 Vite >500 kB 体积提示）；已用文档命令重建 `public/env/preview.bundle.js`，故 `/env/preview.html` 直接运行新代码。
-- **真实 WebGL2 驱动编译与截图（本轮新完成）**：仓库历史记录中的沙箱限制针对 Playwright 管道 spawn；本轮用 Node `spawn(..., {stdio:'ignore'})` 直接启动系统 Edge `--headless=new` 并走独立 CDP WebSocket 控制，成功创建 WebGL2：`WebGL 2.0 (OpenGL ES 3.0 Chromium)`，渲染器为 **`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`**。全部 shader 在真实驱动编译/链接通过，`gl.getError()=0`、页面 `errors=0`、捕获阶段 `consoleErrors=[]`。
-  - 最终代码 1280×800 截图（环境预览页、无 HUD）：[salt-close.png](evidence/environment/natural/salt-close.png)（盐壳裂隙与远山雪线）、[coast-west.png](evidence/environment/natural/coast-west.png)（波纹、天空/云反射与湿岸沙滩过渡）、[coast-high.png](evidence/environment/natural/coast-high.png)（俯视海岸浅水/泡沫过渡与云影）、[clouds-side.png](evidence/environment/natural/clouds-side.png)（积云形态、受光与地平线融合）、[twilight.png](evidence/environment/natural/twilight.png)（黄昏大气与云光融合）。原始数据：[evidence/environment/natural/summary.json](evidence/environment/natural/summary.json)。
-  - 这覆盖了**环境 lane 预览页**的真实 WebGL2 渲染，**不等于完整应用 E2E 已在浏览器跑通**，也不代表物理显卡 FPS。
-- **GLSL 水深高度与 CPU 共享函数一致性**：把 `envTerrainHeightExact` 渲染到 `FloatType` RenderTarget 并 `readRenderTargetPixels` 回读，与 `sampleTerrainHeightM(x,z,20251028)` 比对 65,536 点：平均绝对误差 **0.00135 m（1.35 mm）**，最大绝对误差 **0.0674 m（6.7 cm，仅陡坡像元因 GLSL float32 与 JS double 浮点运算次序差异）**。相对 ≥110 m 的地形网格格距和 ~1 m 的拍岸泡沫带宽，该误差不会引起岸线/深度错位。
-- **性能（SwiftShader 纯 CPU 软件光栅，非物理 GPU FPS）**：同一浏览器进程、每次独立页面加载、按 `B1→C1→C2→B2` 交替各测 8 次暖机后 `render + readPixels` 中位数（1024×640）：
 
-| 场景 | 原版基线 ms | 本版高档 ms | 比值 | draw calls（前/后） | triangles（前/后） |
-|---|---|---|---|---|---|
-| 干盐湖远眺 | 73.65 | 111.95 | 1.52× | 9 / 9 | 97,370 / 97,370 |
-| 盐壳近景（云关） | 64.67 | 101.72 | 1.57× | 6 / 6 | 95,200 / 95,200 |
-| 海岸侧逆光 | 80.58 | 119.75 | 1.49× | 9 / 9 | 97,430 / 97,430 |
-| 积云侧视 | 67.70 | 89.60 | 1.32× | 9 / 9 | 97,362 / 97,362 |
+## 14. 气流连续流线与云层体积感升级（2026-12-31 晚）
 
-  - 用同场景热替换原版材质 shader 分解可知：**云着色器成本与原版基本持平**；增量来自地形新增材质层/微法线与水面精确水深/折射光学在 CPU 软件光栅上的 ALU 模拟成本。物理 GPU 的纹理单元与 SIMD ALU 执行这些指令远快于 SwiftShader CPU 模拟，且 draw call / 三角形 / RenderTarget 数量完全未增；但**物理 GPU 帧时间与 60 fps 稳定性仍必须在真实显卡上实测确认**。若高档实测帧预算超限，应用已有的自适应降档会切到 medium/low；参数表中高档也可先下调 `clouds.densityExtinction`、`terrain.bumpStrength` 或调低 `water.waveSlopeScale`（不会省核心 ALU，优先降档）。
-- **单元与集成测试**：新增 `tests/env/natural-visuals.test.ts`（6 项）覆盖 origin uniform 原地共享、世界坐标 cut/云影路径、水面光学/云影/风接线、云实例无随机旋转矩阵与单次体积函数约束、三档预算会计恒等式与调参生效。当前环境（Node 22.23.4 + Vitest 2.1.8）默认 `npx vitest run` 有**既有测试装配问题**（与本改动无关）：外部化的 `@testing-library/jest-dom/vitest` 在 Node ESM 侧对另一份 `vitest` 的 `expect` 执行了 `expect.extend`，而测试文件用的是 Vitest runner 内部的 `expect`，导致 8 个 UI 文件共 39 处 `Invalid Chai property`。未改动仓库 `vitest.config.ts`；通过临时 `setupFiles` 在本地文件中显式 `import * as matchers from '@testing-library/jest-dom/matchers'; expect.extend(matchers)` 后用标准 `npx vitest run` CLI 验证：**41 files / 321 tests passed，CLI exit 0**（含真实 SimEngine + 环境联动的 `orchestrator` 8/8）。临时配置文件已删除。
+### 14.1 动机与不变量
+
+- 用户反馈：① 飞机湍流渲染不够好，希望是**连续的、可形象反映气流流体特征**的可视化；② 云层仍达不到预期、希望更真实；③ 速度提高后飞机会上下摇动（见 `docs/flight-model.md` §8.3 的手动 SAS 修复，本轮与本节同批交付）。
+- 不变量：`EnvironmentHandle` 方法/字段、`EnvironmentRenderStats` 字段、`CLOUD_LAYERS` 高度/覆盖率/半径/漂移、`CLOUD_TIERS` 层数与 puff 倍率、`QUALITY_TIER_SPECS.airflowStreaks`（1600/900/400）、每档云层数（3/3/2）、1 个气流 draw call、`sampleCloudDensityWorld`/`sampleCloudShadowWorld` 纯函数、入云白化逻辑均不变。环境三角形**统计口径**更新为包含气流流线带（§8.2），预算仍逐档满足。
+- 修改文件：`src/environment/airflow.ts`（重写）、`src/environment/clouds.ts`（puff 空间分布与材质 uniform）、`src/environment/shaders.ts`（`CLOUD_VERTEX/FRAGMENT` 与 `AIRFLOW_VERTEX/FRAGMENT` 重写）、`src/environment/pure.ts`（仅 `CLOUD_LAYERS[].puffs` 9/6/4 → 14/9/5）、`src/environment/createEnvironment.ts`（仅 triangles 记账加气流）、`src/environment/index.ts`（增量导出 `AIRFLOW_RIBBON_SEGMENTS`）。
+
+### 14.2 气流：连续流线带（连续、可读的流体形态）
+
+- **几何**：`InstancedBufferGeometry` 单位 ribbon（14 段 × 2 三角 = 28 三角/条，15 个截面 × 2 边 = 30 顶点），实例数 = 当前档位条数；每实例属性 `aSeed`（归一化初始横向/垂向坐标、推进相位、长度/脉动相位）与 `aKind`（0 层流 / 1 翼尖涡丝 / 2 尾流紊流示踪）。每 10 条按 6/3/1 交错，低档 400 条仍为 240/120/40，三档角色配比一致。
+- **解析流场**（`AIRFLOW_VERTEX` 的 `airflowCenter`）：相对风方向 A、单位上向 U 与横向 R 构造坐标系；流线中心 = 均匀相对流推送 `A·s` + 一致性涡波（相位取流线世界位置，邻近流线一起弯曲）+ 翼尖涡旋转（涡核位于 ±9.7 m、向下 0.8 m，随 s 略向内收缩并下沉；旋转角 `theta = sideCore·wakeAmt·vortexGain·5.6·(1−e^(−s/25))/(0.085r²+0.8)`，左右反向，涡丝 `vortexGain=1.75`、层流 0.20）+ 机翼后下洗 2.6 m·spanW/机前上洗 0.75 m + 尾流涡。
+- **角色**：层流流线在机体前 `s∈[−38, 58] m` 全程推移、摆动幅度为湍流基幅的 0.40；涡丝种子聚在两处涡核周围 0.35–3.2 m，只在机体后 `s∈[2, 58] m` 出现并被涡核旋转卷成螺旋束；尾流紊流示踪摆动 1.75×、尾涡 2.0×，湍流 >2% 后逐渐转为琥珀色。三档均由同一 shader 渲染，无 CPU 逐帧几何更新。
+- **时间推进**：`frac = fract(seed.z + uTime·uConveyor)`，`uConveyor = clamp(0.55·|相对风|/96, 0.06, 1.3)`；流线从机前向机后（或顺相对风）连续滑行，端部沿长度方向淡出，不再有旧版粒子回绕造成的跳现。
+- **颜色与流速读数**：层流 青 `(0.16,0.55,0.98)` → 青蓝 `(0.15,0.86,0.98)`（按 40→340 m/s 变亮）；涡丝/涡区混入浅青白 `(0.80,0.97,1.0)`（随涡区衰减）；紊流示踪及层流上的小幅湍流暖色向琥珀 `(1.0,0.52,0.12)` 混合（湍流强度、探针能量、相位波共同决定）。片元里横向软边（中心亮、抬升为渐变透明）叠在 NormalBlending、`depthWrite:false`、`toneMapped:false` 的材质上；不透明机体可正确遮挡其后的流线。
+- **uTurbEnergy 探针**：`AirflowSystem.update` 每帧在机体周围 24 个固定偏移点采样共享 `sampleWindField`，去均值后的 RMS 归一化到 `12·turbulence`（0..1.5）；仅用于调制摆幅/暖色。均值仍按 `−velocityAir (+ gust)` 精确锚定，`meanRelativeFlowWorldMps` 合同值不变。
+- `flags.airflow=false`：`mesh.visible=false`、`instanceCount=0`、`activeCount/airflowStreaks=0`、均值归零、`triangles` 不含气流；`uOpacity=0.58`。
+
+### 14.3 云：更细的云瓣分布 + 无硬边体积感着色
+
+- **每簇 puff 9/6/4 → 14/9/5**（高/中/低档仍按 `puffMul` 1.0/0.72/0.45 缩放）；默认输入下 billboard 实例数 high 1,638 / medium 780 / low 224（旧 1,085 / 495 / 160），仍 < 2,500 测试上限。
+- **低层积云分布重写**：1 个核心高塔 + 13 个黄金角肩部圆顶云瓣；共用云底（`altitude − 0.62·thickness`），云瓣半径按 `pow(u,0.72)` 向外增大、顶部高度按圆顶包络下降、半宽从旧 0.27–0.42R 缩小到约 0.10–0.27R（更小更多的花椰菜状云瓣）；核心/肩/边缘的密度与厚度分别随机化。
+- **中层高积云**：沿层风方向排布的 9 个更小、更扁的碎云片（半宽约 0.11–0.23R、高度 0.52–1.08×厚度），中心略高、外缘略低。
+- **高层卷云**：5 条沿层风断续排布的长条纱幕（沿风向长度 ±0.75R，半宽 0.26–0.40R，`sy ≥ 280`），不再是一排孤立椭圆。
+- **顶点 shader**：世界竖直圆柱 billboard 基（去掉自旋）不变；新增 `vP`（`uv*2−1`）、`vHalfSize`、`vPlaneOffsetW`（片元相对云片中心的世界系位移，用于不受拉伸影响的风向条纹采样与真实世界尺度的噪声）；伪球面法线保持。
+- **片元 shader**：
+  - `boundary = 1 − smoothstep(0.82, 1.0, |p|)` 先于一切：每片在 billboard 边界以内已衰减为 0，**消除旧版被四边形边缘硬切的平顶/直边**（旧截图中云顶平切的主因）。
+  - `cloudVolume()`（全片元仍只有 1 次调用，`tests/env/natural-visuals.test.ts` 的计数不变）：低/中层 = 一次 3 八度 FBM + 一次细节值噪声侵蚀（`erosion = (f−0.5)·0.84/1.02 + (df−0.5)·0.34·detailScale·distanceDetail`），`body = 1 − smoothstep(0.32/0.38, 0.94, r + erosion)`，云瓣圆顶厚度 `sqrt(1−r²)` 与密实度分离；`distanceDetail` 在 8→32 km 从 1 衰减到 0.38（远云轮廓更柔、不显噪点）；中层叠加大尺度透光孔洞（`mix(0.42,1.0, holes)`）与更低基座；低层底部轻衰减成软云底。
+  - 卷云：在沿风向/横风向世界坐标里取 FBM 与细纤维噪声（随风漂移），椭圆包络 × 纤维条纹 × 密度起伏；结果 `(density, thickness)` 结构与旧合同一致但增加纤维尺度与沿风向拉伸。
+  - 光照：解析弦长自阴影（`optical = chord·(0.75+1.45·d0)·selfShadow·shadowScale·2.0`，卷云 0.18 / 高积云 0.82 / 积云 1.0）→ `sunTrans`；天光/暖地面反射按垂直度混合并乘核心遮蔽（厚核 0.40、卷云 0.80）；环境整体偏冷 `(0.92,0.97,1.07)`、加暖阳直射 `sunIntensity·1.0·direct`；前向散射银边只在薄且朝日时出现，加少量冷边 `rim`。
+  - 雾/大气：云消光 `0.80/0.90×hazeDensity`，距离雾从 1.2 km 起算（避免近云被雾洗白），地平线融合带不变；入云白化（`uInCloud`）沿用。
+  - 透明/排序：`NormalBlending`、`depthWrite:false`、`depthTest:true`、`DoubleSide`、层内远→近排序、层间 renderOrder 20/21/22 不变。
+- **未改变的近似**：仍是 billboard 面片，不是体积 raymarch；无真实簇内视差/多次散射/屏幕空间后处理；云影仍是解析切片烘焙。
+
+### 14.4 验证与证据
+
+- **离线 GLSL 编译（新增）**：以 `@webgpu/glslang@0.0.15` 的 wasm 构建，将 `CLOUD_VERTEX/FRAGMENT` 与 `AIRFLOW_VERTEX/FRAGMENT` 去掉 three 注入前缀、转换 `attribute/varying/gl_FragColor` 并加 Vulkan uniform block 与显式 location 后，`compileGLSL(..., 'vertex'/'fragment', true)` 四个全部 **OK**（SPIR-V 310 es 语义）。这是离线语法/类型验证，不等于 WebGL2 驱动实测。
+- **CPU 镜像预览（新增，非 WebGL 截图）**：`docs/evidence/environment/flow-cloud/` 下有 5 张 PNG 与 README：用 Node 把新 shader 逐像素移植后渲染真实 `createEnvironment` 的实例与 uniform。云层可见**小云瓣堆积的花椰菜轮廓、软边无平切、明暗受光层次**；气流可见**两束浅青白翼尖涡管 + 层流细线 + 湍流时增多的琥珀尾流示踪**；turb=0 时为纯层流 + 翼尖涡，low 档 + turb=0.8 时 400 条仍保留涡管并出现更多紊乱与暖色。CPU 镜像脚本是 `.workbuddy/` 内临时工具（已被 gitignore），未入库。
+- **真实 WebGL/截图限制**：本轮 `msedge.exe --headless=new` 仍以 `0x80000003` 退出（沙箱命名管道受限），CUA 请求 Edge 访问超时，未获授权；**因此没有新的真实 WebGL2 编译日志、截图或 GPU 帧时间**。`docs/evidence/environment/natural/*.png` 是本轮之前的真实 SwiftShader 截图，仅作历史对照。请在可启动浏览器处按 §9 执行预览页/Playwright 补拍。
+- **测试**：`npx vitest run --reporter=dot` → **43 files / 328 tests passed**（新增 `tests/env/flow-cloud-upgrade.test.ts` 3 项：流线带几何/实例/预算/角色配比/流场 uniform、云实例数与噪声边界/卷云风向 uniform；新增 `tests/sim/manual-sas.test.ts` 4 项：去风/默认风 180→420+ m/s 加速稳定性、150–420 m/s 配平巡航俯仰率/过载、`manualSasGainDivisor` 动压调度系数；`natural-visuals.test.ts` 三角形等式更新为含 `airflowStreaks × 14 × 2`）。
+- **类型与构建**：`npx tsc --noEmit` exit 0；`npx vite build` exit 0（仅有既有 Vite >500 kB 体积提示与字体引用提示）；环境预览包 `public/env/preview.bundle.js` 已用 `node --import ./tests/smoke/support/esbuild-wasm-preload.mjs tests/env/preview/build.mjs` 重建。
+- **性能口径**：`drawCallEstimate` 不变（high/medium 10、low 9）；`triangles` high 143,276 / medium 88,776 / low 44,864（含气流 44,800 / 25,200 / 11,200），均在 envMaxTriangles 内。云片数量增加带来的透明混合填充增量与 GPU 帧时间**未测量**（无 WebGL 环境）；若实际帧预算紧张，可先降档（medium/low 的 billboard 数约减半/减至 1/7）或关闭气流/云影。

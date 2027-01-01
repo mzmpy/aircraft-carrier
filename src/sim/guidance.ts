@@ -129,12 +129,42 @@ export function aeroLoadFactorCap(state: FlightState, config: AircraftConfig, sa
 /** Controller gains declared as SIM control-law assumptions. */
 export const MANUAL_ASSIST_GAINS = Object.freeze({
   pitchLoadPerStickG: 2.5,
-  kpN: 0.32, kiN: 0.08, kdN: 0.16,
-  altitudeHoldKp: 0.0012, altitudeHoldKd: 0.02,
+  altitudeHoldKp: 0.0028, altitudeHoldKd: 0.038,
   rollRateMaxRadS: 1.2, rollTimeConstantS: 2.5, kpRoll: 0.8,
   yawCoordGain: 0.35, yawBetaGain: 2.0, yawDampingGain: 0.5,
   positiveGLimit: 6.0, negativeGLimit: -3.0, lowSpeedMps: 55,
 });
+
+/** Speed-scheduled pitch cascade used by the manual SAS (stick-to-rate gain is 1 / V). */
+export const MANUAL_SAS_PITCH_GAINS: Readonly<Partial<LoadLoopGains>> = Object.freeze({
+  kNPerG: 0.2,
+  omegaMax: 0.6,
+  kOmega: 0.5,
+  ki: 0.08,
+  iMax: 0.6,
+});
+
+/**
+ * Reference dynamic-pressure-over-speed (q / V = rho / 2 * V, kg/(m^2 s)) for the manual
+ * load-factor loop. At and below it the manual pitch gains are used verbatim; above it the
+ * outer gain is divided by (q/V) / reference.
+ *
+ * Why: the control surfaces produce lift directly, so an outer load-factor error multiplied by
+ * a fixed gain produces a feedback loop whose gain grows with (rho*V*S/m). Left unscheduled, the
+ * loop crosses unity around ~400-420 m/s at 3 km and develops a ~2 s pitch limit cycle at full
+ * afterburner. Dividing the outer gain by rho*V keeps the closed-loop response constant from
+ * approach speed to supersonic flight.
+ */
+export const MANUAL_SAS_SPEED_REF_RHO_V = 160;
+export const MANUAL_SAS_MAX_GAIN_SCALE = 8;
+
+/** Dynamic-pressure scheduling factor (>= 1) for the manual SAS outer load-factor gain. */
+export function manualSasGainDivisor(state: FlightState): number {
+  const q = Math.max(0, state.dynamicPressurePa);
+  const V = Math.max(25, state.airspeedMps);
+  const rhoV = (2 * q) / V;
+  return clamp(rhoV / MANUAL_SAS_SPEED_REF_RHO_V, 1, MANUAL_SAS_MAX_GAIN_SCALE);
+}
 
 export interface ManualAssistController {
   reset(): void;
@@ -150,11 +180,14 @@ export interface ManualAssistController {
  */
 export function createManualAssistController(): ManualAssistController {
   const g = MANUAL_ASSIST_GAINS;
-  let nIntegral = 0;
+  // The inner loop is a load-factor -> pitch-rate -> stick cascade. Its stick-to-rate gain is
+  // speed-scheduled (1 / V) through LOAD_LOOP_GAINS, so the same control law remains damped
+  // from approach speed up to supersonic flight (a fixed stick gain diverges with dynamic pressure).
+  const pitchMemory: PitchLoopMemory = { integral: 0 };
   let hRefM: number | null = null;
   return {
     reset(): void {
-      nIntegral = 0;
+      resetPitchMemory(pitchMemory);
       hRefM = null;
     },
     compute(state, raw, settings, config): ControlInput {
@@ -173,9 +206,12 @@ export function createManualAssistController(): ManualAssistController {
           nTarget = 1 + g.altitudeHoldKp * (hRefM - state.altitudeMSLM) - g.altitudeHoldKd * state.verticalSpeedMps;
         }
         nTarget = clamp(nTarget, -1.0, 5.5);
-        const err = nTarget - state.loadFactorG;
-        nIntegral = clamp(nIntegral + g.kiN * err * FIXED_DT_S, -0.8, 0.8);
-        effPitch = clamp(g.kpN * err + nIntegral - g.kdN * state.angularVelocityBodyRadS.x, -1, 1);
+        const speedGains: LoadLoopGains = {
+          ...LOAD_LOOP_GAINS,
+          ...MANUAL_SAS_PITCH_GAINS,
+          kNPerG: (MANUAL_SAS_PITCH_GAINS.kNPerG ?? LOAD_LOOP_GAINS.kNPerG) / manualSasGainDivisor(state),
+        };
+        effPitch = pitchCommandForLoadFactor(state, nTarget, pitchMemory, speedGains, FIXED_DT_S);
         let wzCmd: number;
         if (rollActive) {
           wzCmd = -raw.roll * g.rollRateMaxRadS;

@@ -30,6 +30,9 @@ const FLIGHT_KEYS = new Set(['w', 's', 'a', 'd', 'q', 'e', 'arrowup', 'arrowdown
 const THROTTLE_KEYS = new Set(['=', 'pageup', '-', 'pagedown']);
 const TOGGLE_KEYS = new Set(['x', 'b', 'g', 'p', 'r', 'c', 'l', 'm', 'o', 'h', '?']);
 const DEFAULT_MANUAL: ControlInput = { pitch: 0, roll: 0, yaw: 0, throttle: 0.7, afterburner: 0, airbrake: 0, gearDown: false };
+/** Shift + flight key = 20% stick deflection (0.2) for fine climbs; plain keys stay full ±1. */
+export const FINE_STICK_DEFLECTION = 0.2;
+const FINE_PREFIX = 'shift:';
 
 export function isTextEditingTarget(element: Element | null): boolean {
   if (!element) return false;
@@ -68,11 +71,19 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     try { return options.getManualInput?.() ?? fallbackManual; } catch { return fallbackManual; }
   }
 
+  function fineOrFull(positive: readonly string[], negative: readonly string[]): number {
+    const full = (negative.some((key) => held.has(key)) ? -1 : 0) + (positive.some((key) => held.has(key)) ? 1 : 0);
+    if (full !== 0) return clamp(full, -1, 1);
+    const fine =
+      (negative.some((key) => held.has(FINE_PREFIX + key)) ? -FINE_STICK_DEFLECTION : 0) +
+      (positive.some((key) => held.has(FINE_PREFIX + key)) ? FINE_STICK_DEFLECTION : 0);
+    return clamp(fine, -FINE_STICK_DEFLECTION, FINE_STICK_DEFLECTION);
+  }
+
   function applyStick(): void {
-    const k = held;
-    const pitch = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0);
-    const roll = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
-    const yaw = (k.has('e') ? 1 : 0) - (k.has('q') ? 1 : 0);
+    const pitch = fineOrFull(['s', 'arrowdown'], ['w', 'arrowup']);
+    const roll = fineOrFull(['d', 'arrowright'], ['a', 'arrowleft']);
+    const yaw = fineOrFull(['e'], ['q']);
     const state = options.getState();
     if ((pitch !== 0 || roll !== 0 || yaw !== 0) && state.mode !== 'manual') {
       options.dispatch({ type: 'SET_MODE', mode: 'manual' });
@@ -120,7 +131,7 @@ export function createInputManager(options: InputManagerOptions): InputManager {
     if (FLIGHT_KEYS.has(key)) {
       if (!isFlightKeyboardFocus(doc.activeElement)) return false;
       if (event.repeat) return true;
-      held.add(key);
+      held.add(event.shiftKey ? FINE_PREFIX + key : key);
       event.preventDefault();
       applyStick();
       return true;
@@ -187,8 +198,9 @@ export function createInputManager(options: InputManagerOptions): InputManager {
   function handleKeyUp(event: KeyboardEvent): boolean {
     const key = normalizeKey(event.key);
     if (!FLIGHT_KEYS.has(key) && !THROTTLE_KEYS.has(key)) return false;
-    if (held.has(key)) {
-      held.delete(key);
+    const releasedFull = held.delete(key);
+    const releasedFine = held.delete(FINE_PREFIX + key);
+    if (releasedFull || releasedFine) {
       if (FLIGHT_KEYS.has(key)) {
         event.preventDefault();
         applyStick();

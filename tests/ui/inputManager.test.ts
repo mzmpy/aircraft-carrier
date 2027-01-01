@@ -76,6 +76,34 @@ describe('keyboard input manager and focus protection', () => {
     h.manager.detach();
   });
 
+  it('gives 0.2 fine stick deflection with Shift held while plain keys stay full deflection', () => {
+    const h = setup({ mode: 'manual' });
+    // Shift + S / ArrowDown = 20% pull (SAS load-factor target 1 + 2.5*0.2 = 1.5 g).
+    expect(h.manager.handleKeyDown(key('S', { shiftKey: true }))).toBe(true);
+    expect(h.manual().pitch).toBeCloseTo(0.2, 9);
+    // A full key held at the same time takes precedence; releasing it returns to the fine value.
+    expect(h.manager.handleKeyDown(key('ArrowDown'))).toBe(true);
+    expect(h.manual().pitch).toBe(1);
+    expect(h.manager.handleKeyUp(key('ArrowDown'))).toBe(true);
+    expect(h.manual().pitch).toBeCloseTo(0.2, 9);
+    // Keyup matches even if Shift was released first (the browser reports lowercase 's').
+    expect(h.manager.handleKeyUp(key('s'))).toBe(true);
+    expect(h.manual().pitch).toBe(0);
+    expect(h.manager.handleKeyDown(key('W', { shiftKey: true }))).toBe(true);
+    expect(h.manual().pitch).toBeCloseTo(-0.2, 9);
+    expect(h.manager.handleKeyUp(key('w'))).toBe(true);
+    expect(h.manager.handleKeyDown(key('D', { shiftKey: true }))).toBe(true);
+    expect(h.manual().roll).toBeCloseTo(0.2, 9);
+    expect(h.manager.handleKeyUp(key('D'))).toBe(true);
+    expect(h.manual().roll).toBe(0);
+    // Leaving the window clears held fine keys (releaseAllInputs).
+    h.manager.handleKeyDown(key('E', { shiftKey: true }));
+    expect(h.manual().yaw).toBeCloseTo(0.2, 9);
+    window.dispatchEvent(new Event('blur'));
+    expect(h.manual()).toMatchObject({ pitch: 0, roll: 0, yaw: 0 });
+    h.manager.detach();
+  });
+
   it('ignores flight keys while editing a field, with modifiers, or while a sheet is open', () => {
     const h = setup({ mode: 'attract' });
     const input = document.createElement('input'); document.body.appendChild(input); input.focus();

@@ -1,9 +1,13 @@
 // src/environment/airflow.ts
-// Relative-airflow tracers: every streak is integrated in the aircraft-relative frame with
-//   d(rel)/dt = -velocityAir + gustOffset
-// where gustOffset is the local gust from the shared sampleWindField() field, mean-centred and
-// anchored to the WindSample handed to the environment (so the mean flow is exactly
-// -velocityAir + wind.gustVelocityWorldMps, and exactly -velocityAir when turbulence is zero).
+// Relative-airflow flow-field visualisation. Each active streak is a camera-facing ribbon
+// whose centreline is swept analytically through an illustrative aircraft-relative flow field:
+//   uniform mean flow (-velocityAir + local gust at the aircraft) + coherent turbulence eddies
+//   + a pair of trailing wing-tip vortices, downwash and a setting wake. Streaks are split into
+//   laminar streamlines / vortex-core filaments / wake-eddy tracers so every role stays legible.
+// The ribbon vertex shader integrates nothing frame-to-frame, so the visual is continuous with
+// no particle wrap pops and no per-frame CPU geometry churn. Mean-flow statistics still follow
+// the WindSample exactly: meanRelativeFlow = -velocityAir + gust when turbulence > 0, and
+// exactly -velocityAir when turbulence is zero.
 import * as THREE from 'three';
 import type { Vec3, WindConfig, WindSample } from '../shared/contracts';
 import { clamp } from '../shared/math';
@@ -13,6 +17,9 @@ import { AIRFLOW_FRAGMENT, AIRFLOW_VERTEX } from './shaders';
 
 export const AIRFLOW_MAX_STREAKS = 1600;
 export const AIRFLOW_BOX_HALF = { x: 72, y: 26, z: 72 } as const;
+/** Segments used to tessellate every streamline ribbon (one instanced draw call). */
+export const AIRFLOW_RIBBON_SEGMENTS = 14;
+
 export interface AirflowUpdateParams {
   dtS: number;
   timeSimS: number;
@@ -29,46 +36,73 @@ export interface AirflowUpdateParams {
   reset: boolean;
 }
 
-function wrap(value: number, half: number): number {
-  const span = half * 2;
-  let v = (value + half) % span;
-  if (v < 0) v += span;
-  return v - half;
+const PROBE_COUNT = 24;
+const STREAM_SPAN_M = 96;
+
+function clampFinite(v: number, fallback = 0): number {
+  return Number.isFinite(v) ? v : fallback;
+}
+
+function makeRibbonGeometry(capacity: number): THREE.InstancedBufferGeometry {
+  const seg = AIRFLOW_RIBBON_SEGMENTS;
+  const positions = new Float32Array((seg + 1) * 2 * 3);
+  const uvs = new Float32Array((seg + 1) * 2 * 2);
+  const indices: number[] = [];
+  for (let j = 0; j <= seg; j += 1) {
+    const t = j / seg;
+    for (let side = 0; side < 2; side += 1) {
+      const v = (j * 2 + side) * 3;
+      const u = (j * 2 + side) * 2;
+      positions[v] = t;
+      positions[v + 1] = side === 0 ? -1 : 1;
+      positions[v + 2] = 0;
+      uvs[u] = t;
+      uvs[u + 1] = side === 0 ? -1 : 1;
+    }
+    if (j < seg) {
+      const a = j * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  const seeds = new Float32Array(capacity * 4);
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
+  const kinds = new Float32Array(capacity);
+  geo.setAttribute('aKind', new THREE.InstancedBufferAttribute(kinds, 1));
+  geo.instanceCount = 0;
+  return geo;
 }
 
 export class AirflowSystem {
   readonly group = new THREE.Group();
-  readonly mesh: THREE.LineSegments;
+  readonly mesh: THREE.Mesh;
   private readonly seed: number;
   private readonly windSeed: number;
   private readonly windEnabled: boolean;
   private readonly altGain: number;
   private readonly baseEast: number;
   private readonly baseNorth: number;
+  private readonly seedData: Float32Array;
+  private readonly kindData: Float32Array;
+  private readonly probeX = new Float32Array(PROBE_COUNT);
+  private readonly probeY = new Float32Array(PROBE_COUNT);
+  private readonly probeZ = new Float32Array(PROBE_COUNT);
+  private readonly probeGx = new Float32Array(PROBE_COUNT);
+  private readonly probeGy = new Float32Array(PROBE_COUNT);
+  private readonly probeGz = new Float32Array(PROBE_COUNT);
 
-  private readonly relX = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly relY = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly relZ = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly initX = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly initY = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly initZ = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly gustX = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly gustY = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly gustZ = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly relVx = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly relVy = new Float32Array(AIRFLOW_MAX_STREAKS);
-  private readonly relVz = new Float32Array(AIRFLOW_MAX_STREAKS);
-
-  private readonly positions: Float32Array;
-  private readonly alphas: Float32Array;
-  private readonly tints: Float32Array;
-  private readonly geometry: THREE.BufferGeometry;
+  private readonly geometry: THREE.InstancedBufferGeometry;
   private readonly material: THREE.ShaderMaterial;
-
-  private initialized = false;
-  private lastTime = Number.NaN;
   activeCount = 0;
   readonly meanRelativeFlow: Vec3 = { x: 0, y: 0, z: 0 };
+
+  /** Ribbon triangles submitted when visible (two triangles per ribbon segment). */
+  get triangles(): number {
+    return this.mesh.visible ? this.activeCount * AIRFLOW_RIBBON_SEGMENTS * 2 : 0;
+  }
 
   constructor(seed: number, windConfig: WindConfig) {
     this.seed = seed | 0;
@@ -78,34 +112,68 @@ export class AirflowSystem {
     this.baseEast = windConfig.prevailingEastMps;
     this.baseNorth = windConfig.prevailingNorthMps;
     const rng = mulberry32((this.seed ^ 0x9e3779b9) | 0);
+    this.seedData = new Float32Array(AIRFLOW_MAX_STREAKS * 4);
+    this.kindData = new Float32Array(AIRFLOW_MAX_STREAKS);
+    // Three roles interleaved per 10 streaks so every quality tier (400 / 900 / 1600 streaks)
+    // keeps the same mix: 6 laminar streamlines, 3 wing-tip vortex filaments, 1 wake-eddy streak.
     for (let i = 0; i < AIRFLOW_MAX_STREAKS; i += 1) {
-      this.initX[i] = (rng() * 2 - 1) * AIRFLOW_BOX_HALF.x;
-      this.initY[i] = (rng() * 2 - 1) * AIRFLOW_BOX_HALF.y;
-      this.initZ[i] = (rng() * 2 - 1) * AIRFLOW_BOX_HALF.z;
+      const o = i * 4;
+      const role = i % 10;
+      const kind = role < 6 ? 0 : role < 9 ? 1 : 2;
+      let x0: number;
+      let y0: number;
+      if (kind === 1) {
+        // Seed a tight bundle around each wing-tip vortex core (x = +-9.7 m, y = -0.8 m).
+        const side = rng() < 0.5 ? -1 : 1;
+        const radius = 0.35 + 2.85 * Math.pow(rng(), 1.25);
+        const phi = rng() * Math.PI * 2;
+        x0 = side * 9.7 + Math.cos(phi) * radius;
+        y0 = -0.8 + Math.sin(phi) * radius;
+      } else if (kind === 0) {
+        x0 = (rng() * 2 - 1) * 18.0;
+        y0 = (rng() * 2 - 1) * 8.5;
+      } else {
+        x0 = (rng() * 2 - 1) * 16.0;
+        y0 = (rng() * 2 - 1) * 7.5;
+      }
+      this.seedData[o] = x0 / 29.0;          // lateral seed coordinate (normalised by shader scale)
+      this.seedData[o + 1] = y0 / 12.5;      // vertical seed coordinate
+      this.seedData[o + 2] = rng();          // streamwise conveyor phase
+      this.seedData[o + 3] = rng();          // length / pulse / width phase
+      this.kindData[i] = kind;
     }
-    this.relX.set(this.initX);
-    this.relY.set(this.initY);
-    this.relZ.set(this.initZ);
-
-    this.positions = new Float32Array(AIRFLOW_MAX_STREAKS * 2 * 3);
-    this.alphas = new Float32Array(AIRFLOW_MAX_STREAKS * 2);
-    this.tints = new Float32Array(AIRFLOW_MAX_STREAKS * 2 * 3);
-    this.geometry = new THREE.BufferGeometry();
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
-    this.geometry.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphas, 1));
-    this.geometry.setAttribute('aTint', new THREE.BufferAttribute(this.tints, 3));
-    this.geometry.setDrawRange(0, 0);
+    for (let i = 0; i < PROBE_COUNT; i += 1) {
+      const a = rng() * Math.PI * 2;
+      const r = 8 + rng() * 26;
+      this.probeX[i] = Math.cos(a) * r;
+      this.probeY[i] = (rng() * 2 - 1) * 10;
+      this.probeZ[i] = Math.sin(a) * r;
+    }
+    this.geometry = makeRibbonGeometry(AIRFLOW_MAX_STREAKS);
+    (this.geometry.getAttribute('aSeed') as THREE.InstancedBufferAttribute).array.set(this.seedData);
+    (this.geometry.getAttribute('aKind') as THREE.InstancedBufferAttribute).array.set(this.kindData);
     this.material = new THREE.ShaderMaterial({
       vertexShader: AIRFLOW_VERTEX,
       fragmentShader: AIRFLOW_FRAGMENT,
+      uniforms: {
+        uTime: { value: 0 },
+        uFlow: { value: new THREE.Vector3(0, 0, 180) },
+        uAircraftWorld: { value: new THREE.Vector3() },
+        uTurbulence: { value: 0 },
+        uTurbEnergy: { value: 0 },
+        uConveyor: { value: 0.4 },
+        uOpacity: { value: 0.58 },
+        uSeedPhase: { value: (seed % 6283) * 0.001 },
+      },
       transparent: true,
       depthWrite: false,
       depthTest: true,
-      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
       toneMapped: false,
       fog: false,
     });
-    this.mesh = new THREE.LineSegments(this.geometry, this.material);
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 40;
     this.mesh.name = 'env-airflow-streaks';
@@ -114,12 +182,8 @@ export class AirflowSystem {
     this.group.add(this.mesh);
   }
 
-  /** Deterministic reset of every tracer to its seeded initial position. */
+  /** Streamlines are stateless functions of time and seeds, so a reset simply keeps them ready. */
   reset(): void {
-    this.relX.set(this.initX);
-    this.relY.set(this.initY);
-    this.relZ.set(this.initZ);
-    this.initialized = false;
   }
 
   update(p: AirflowUpdateParams): void {
@@ -130,128 +194,75 @@ export class AirflowSystem {
       this.meanRelativeFlow.x = 0;
       this.meanRelativeFlow.y = 0;
       this.meanRelativeFlow.z = 0;
-      this.geometry.setDrawRange(0, 0);
-      this.lastTime = p.timeSimS;
+      this.geometry.instanceCount = 0;
       return;
     }
 
     const t = Number.isFinite(p.timeSimS) ? p.timeSimS : 0;
-    if (!this.initialized || p.reset || t < this.lastTime) {
-      this.relX.set(this.initX);
-      this.relY.set(this.initY);
-      this.relZ.set(this.initZ);
-      this.initialized = true;
-      this.lastTime = t;
-    }
-    const dt = clamp(Number.isFinite(p.dtS) ? p.dtS : 0, 0, 0.1);
-    this.lastTime = t;
 
-    const vax = Number.isFinite(p.velocityAirMps.x) ? p.velocityAirMps.x : 0;
-    const vay = Number.isFinite(p.velocityAirMps.y) ? p.velocityAirMps.y : 0;
-    const vaz = Number.isFinite(p.velocityAirMps.z) ? p.velocityAirMps.z : 0;
-    const turb = clamp(p.wind.turbulenceIntensity, 0, 1);
-    const gustAX = Number.isFinite(p.wind.gustVelocityWorldMps.x) ? p.wind.gustVelocityWorldMps.x : 0;
-    const gustAY = Number.isFinite(p.wind.gustVelocityWorldMps.y) ? p.wind.gustVelocityWorldMps.y : 0;
-    const gustAZ = Number.isFinite(p.wind.gustVelocityWorldMps.z) ? p.wind.gustVelocityWorldMps.z : 0;
+    const vax = clampFinite(p.velocityAirMps.x);
+    const vay = clampFinite(p.velocityAirMps.y);
+    const vaz = clampFinite(p.velocityAirMps.z);
+    const turb = clamp(clampFinite(p.wind.turbulenceIntensity), 0, 1);
+    const gustAX = clampFinite(p.wind.gustVelocityWorldMps.x);
+    const gustAY = clampFinite(p.wind.gustVelocityWorldMps.y);
+    const gustAZ = clampFinite(p.wind.gustVelocityWorldMps.z);
 
-    // Shared wind config for the local gust pattern. Turbulence always follows the WindSample
-    // handed in by the simulation; prevailing components/seed come from the environment config.
-    const cfg: WindConfig = {
-      enabled: this.windEnabled,
-      prevailingEastMps: this.baseEast,
-      prevailingNorthMps: this.baseNorth,
-      turbulence: turb,
-      altitudeGainPer10km: this.altGain,
-      seed: this.windSeed,
-    };
+    // Anchored mean relative flow: exactly -velocityAir when turbulence is zero, and
+    // -velocityAir + gust(at aircraft) when the shared wind field is turbulent.
+    const useGust = turb > 0;
+    const flowX = -vax + (useGust ? gustAX : 0);
+    const flowY = -vay + (useGust ? gustAY : 0);
+    const flowZ = -vaz + (useGust ? gustAZ : 0);
+    this.meanRelativeFlow.x = flowX;
+    this.meanRelativeFlow.y = flowY;
+    this.meanRelativeFlow.z = flowZ;
 
-    // Pass 1: sample the shared gust field at each tracer's world position and take its mean.
-    let mgx = 0;
-    let mgy = 0;
-    let mgz = 0;
-    if (turb > 0) {
-      for (let i = 0; i < active; i += 1) {
-        const pos = {
-          x: p.aircraftWorldX + this.relX[i],
-          y: p.aircraftWorldY + this.relY[i],
-          z: p.aircraftWorldZ + this.relZ[i],
-        };
-        const g = sampleWindField(pos, t, cfg).gustVelocityWorldMps;
-        this.gustX[i] = g.x;
-        this.gustY[i] = g.y;
-        this.gustZ[i] = g.z;
-        mgx += g.x;
-        mgy += g.y;
-        mgz += g.z;
+    // Local turbulence energy (normalised gust RMS around the airframe) brightens/warms eddies
+    // while leaving the anchored mean untouched.
+    let energy = 0;
+    if (useGust) {
+      const cfg: WindConfig = {
+        enabled: this.windEnabled,
+        prevailingEastMps: this.baseEast,
+        prevailingNorthMps: this.baseNorth,
+        turbulence: turb,
+        altitudeGainPer10km: this.altGain,
+        seed: this.windSeed,
+      };
+      let mgx = 0; let mgy = 0; let mgz = 0;
+      for (let i = 0; i < PROBE_COUNT; i += 1) {
+        const g = sampleWindField({
+          x: p.aircraftWorldX + this.probeX[i],
+          y: p.aircraftWorldY + this.probeY[i],
+          z: p.aircraftWorldZ + this.probeZ[i],
+        }, t, cfg).gustVelocityWorldMps;
+        this.probeGx[i] = g.x; this.probeGy[i] = g.y; this.probeGz[i] = g.z;
+        mgx += g.x; mgy += g.y; mgz += g.z;
       }
-      mgx /= active; mgy /= active; mgz /= active;
-    } else {
-      for (let i = 0; i < active; i += 1) { this.gustX[i] = 0; this.gustY[i] = 0; this.gustZ[i] = 0; }
+      mgx /= PROBE_COUNT; mgy /= PROBE_COUNT; mgz /= PROBE_COUNT;
+      let rms = 0;
+      for (let i = 0; i < PROBE_COUNT; i += 1) {
+        const dx = this.probeGx[i] - mgx; const dy = this.probeGy[i] - mgy; const dz = this.probeGz[i] - mgz;
+        rms += dx * dx + dy * dy + dz * dz;
+      }
+      rms = Math.sqrt(rms / PROBE_COUNT);
+      energy = this.windEnabled ? clamp(rms / Math.max(1e-3, 12 * turb), 0, 1.5) : 0;
     }
-    // Anchoring bias so that the particle-mean gust equals the WindSample gust at the aircraft.
-    const biasX = gustAX - mgx;
-    const biasY = gustAY - mgy;
-    const biasZ = gustAZ - mgz;
 
-    const maxGust = 12 * turb;
-    const positions = this.positions;
-    const alphas = this.alphas;
-    const tints = this.tints;
-    const baseR = 0.22, baseG = 0.72, baseB = 0.95;
-    const warmR = 1.0, warmG = 0.62, warmB = 0.22;
-
-    let sumVx = 0, sumVy = 0, sumVz = 0;
-    for (let i = 0; i < active; i += 1) {
-      const gx = turb > 0 ? this.gustX[i] + biasX : 0;
-      const gy = turb > 0 ? this.gustY[i] + biasY : 0;
-      const gz = turb > 0 ? this.gustZ[i] + biasZ : 0;
-      const rvx = -vax + gx;
-      const rvy = -vay + gy;
-      const rvz = -vaz + gz;
-      this.relVx[i] = rvx;
-      this.relVy[i] = rvy;
-      this.relVz[i] = rvz;
-      sumVx += rvx; sumVy += rvy; sumVz += rvz;
-
-      // Advance and wrap in the aircraft-relative box.
-      this.relX[i] = wrap(this.relX[i] + rvx * dt, AIRFLOW_BOX_HALF.x);
-      this.relY[i] = wrap(this.relY[i] + rvy * dt, AIRFLOW_BOX_HALF.y);
-      this.relZ[i] = wrap(this.relZ[i] + rvz * dt, AIRFLOW_BOX_HALF.z);
-
-      const speed = Math.hypot(rvx, rvy, rvz);
-      const inv = speed > 1e-6 ? 1 / speed : 0;
-      const len = clamp(speed * 0.06, 1.5, 18);
-      const dx = rvx * inv, dy = rvy * inv, dz = rvz * inv;
-      const hx = this.relX[i], hy = this.relY[i], hz = this.relZ[i];
-      const tx = hx - dx * len, ty = hy - dy * len, tz = hz - dz * len;
-      const o = i * 6;
-      // tail vertex
-      positions[o] = tx; positions[o + 1] = ty; positions[o + 2] = tz;
-      // head vertex
-      positions[o + 3] = hx; positions[o + 4] = hy; positions[o + 5] = hz;
-      const a = i * 2;
-      alphas[a] = 0.02;
-      alphas[a + 1] = 1.0;
-
-      // Gust legibility: streaks warm toward amber when the local gust is strong.
-      const gm = maxGust > 0 ? clamp(Math.hypot(gx - gustAX, gy - gustAY, gz - gustAZ) / (maxGust * 0.8), 0, 1) : 0;
-      const tr = baseR + (warmR - baseR) * gm;
-      const tg = baseG + (warmG - baseG) * gm;
-      const tb = baseB + (warmB - baseB) * gm;
-      const c = i * 6;
-      tints[c] = tr * 0.25; tints[c + 1] = tg * 0.25; tints[c + 2] = tb * 0.25;
-      tints[c + 3] = tr; tints[c + 4] = tg; tints[c + 5] = tb;
-    }
+    const speed = Math.hypot(flowX, flowY, flowZ);
+    const conveyor = clamp((speed * 0.55) / STREAM_SPAN_M, 0.06, 1.3);
+    const u = this.material.uniforms;
+    u.uTime.value = t;
+    (u.uFlow.value as THREE.Vector3).set(flowX, flowY, flowZ);
+    (u.uAircraftWorld.value as THREE.Vector3).set(p.aircraftWorldX, p.aircraftWorldY, p.aircraftWorldZ);
+    u.uTurbulence.value = turb;
+    u.uTurbEnergy.value = energy;
+    u.uConveyor.value = conveyor;
+    u.uSeedPhase.value = (this.seed % 6283) * 0.001;
 
     this.activeCount = active;
-    this.meanRelativeFlow.x = sumVx / active;
-    this.meanRelativeFlow.y = sumVy / active;
-    this.meanRelativeFlow.z = sumVz / active;
-
-    this.geometry.setDrawRange(0, active * 2);
-    (this.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute('aTint') as THREE.BufferAttribute).needsUpdate = true;
+    this.geometry.instanceCount = active;
     this.mesh.position.set(
       p.aircraftWorldX - p.originX,
       p.aircraftWorldY - p.originY,
@@ -266,4 +277,3 @@ export class AirflowSystem {
     this.group.clear();
   }
 }
-

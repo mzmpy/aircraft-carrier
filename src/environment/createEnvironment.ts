@@ -139,7 +139,7 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
     const airflowOn = airflow.activeCount > 0;
     const drawCallEstimate = 1 /* sky dome */ + (1 + terrain.rings.length) /* terrain rings */
       + 1 /* ocean */ + cloudDraws + (airflowOn ? 1 : 0);
-    const triangles = sky.domeTriangles + terrain.triangles + water.triangles + clouds.triangles;
+    const triangles = sky.domeTriangles + terrain.triangles + water.triangles + clouds.triangles + airflow.triangles;
     const mean = airflow.meanRelativeFlow;
     return {
       quality: qualityCurrent,

@@ -226,16 +226,32 @@ tvcPitchDeg = clamp(−tvcMaxPitchDeg·pitch, ±15),  tvcYawDeg = clamp(−tvcMa
 `elv/ctr` 速率 90 °/s、`sbr` 60 °/s、TVC 45 °/s，每步朝目标最多移动 `rate·dt` 后夹紧到 `SURFACE_DEFLECTION_LIMITS_DEG` / TVC 限制；起落架以 `dt/gearTransitTimeS` 线性 0↔1。初始化（仅 reset/startManeuver/resetManeuver）：舵面直接取初态混控目标（无速率瞬态）、TVC=0、gearPosition=entry.initialGearPosition01（场景 reset 时 gearDown?1:0）。
 
 ### 8.3 手动 SAS（`createManualAssistController`，只产出 `ControlInput`）
+> 2026-12-31 晚修正（两轮）：① 初版高速“上下摇动”：旧手动 SAS 用固定增益把 n 误差直接乘成杆量（kp 0.32 / kd 0.16，积分 0.08），固定增益在高速段失去阻尼裕度（300 m/s 起步 25 s 内 |ωx| 峰值 ≈20°/s、n∈[−3.37, 5.41]）→ 改为与机动控制器同形的载荷因数→俯仰角速度→杆量级联。② 第二批复现：加力加速到约 **410–420 m/s** 后仍会震动（去风、3000 m 起始、全加力约 125 s 后：V≈419.9 m/s、质量≈45.4 t）。根因是外环“载荷误差→杆量→舵面直接升力”回路增益随 `ρ·V·S/m` 增大，在 420 m/s 附近越过稳定边界，形成周期约 2 s、|ωx| 峰值 ≈5.5°/s、n∈[−1, 3.2] 的俯仰极限环（默认风 turbulence=0.15 时在 V≈417–420 m/s 同样出现）。修复：外环载荷增益随动压/速度调度，使闭环回路增益在全包线保持恒定（见下）。
 * `attitudeAssist=true`：
-  * 俯仰：`nTarget = 1 + 2.5·pitch`（`|pitch|>0.05`）；松杆 → `nTarget = 1 + 0.0012(h_ref − h) − 0.02·vy`（`h_ref` 为松开时的海拔，首次/重置时取当前高度）。级联：`ω_cmd = clamp(0.14(nTarget−n_z), ±0.5)`（`LOAD_LOOP_GAINS`）→ 用解析俯仰率增益 `1/(0.0015·V)` 变成杆量，加条件积分配平（`iMax 0.7`）。
+  * 俯仰：`nTarget = 1 + 2.5·pitch`（`|pitch|>0.05`，松杆并把 `h_ref` 更新为当前海拔）；松杆 → `nTarget = 1 + 0.0028(h_ref − h) − 0.038·vy`（`h_ref` 为松杆时的海拔，首次/重置时取当前高度）。级联 `pitchCommandForLoadFactor(state, nTarget, pitchMemory, speedGains, 1/120)`：`speedGains` = `MANUAL_SAS_PITCH_GAINS`（kNPerG 0.2、ωmax 0.6、kOmega 0.5、ki 0.08、iMax 0.6）但外环 `kNPerG_eff = 0.2 / manualSasGainDivisor(state)`；`manualSasGainDivisor(state) = clamp((2·q/V)/160, 1, 8)`（`2q/V = ρV`，kg/(m²·s)；160 为参考值，低于等于它时系数为 1，420 m/s/3 km 时约 2.39）。之后 `ω_cmd = clamp(kNPerG_eff·(nTarget−n_z), ±0.6)`，`ω_err = ω_cmd − ω_x`，用空速调度杆效 `ω_stick = max(0.05, 0.0015·V)` 得 `base = 0.5·ω_err/ω_stick`，条件积分 `ki=0.08` 配平（`iMax 0.6`），杆量 clamp ±1。高度保持增益从 0.0012 / 0.02 提到 0.0028 / 0.038，使低频高度漂移仍能收回（无持续上下摆）。`LOAD_LOOP_GAINS`（kNPerG 0.14、ωmax 0.5、kOmega 1.0、ki 0.2、iMax 0.7）供机动控制器使用，**未被改动**。
   * 滚转：`ωz_cmd = −1.2·roll`（|roll|>0.05）；松杆且 `|roll| ≤ maxBankDeg` → `ωz_cmd = rollRad/2.5`（轻微自动回平）；`effRoll = clamp(−ωz_cmd/1.1 + 0.8(ωz − ωz_cmd), −1, 1)`。
+  * 实测（第二轮修正后）：去风 / 默认风(turbulence 0.15)，从 180 m/s 松杆、5 s 后油门 1 + 加力 1 加速 220 s：末速 423 / 422 m/s；120 s 之后（V>415 m/s）最大 |ωx| 0 / 0.27°/s、|ωy| 0 / 0.12°/s、|ωz| 0 / 0.11°/s，过载 1.00–1.00 / 0.88–1.12，高度波动 6.9 / 7.1 m，无垂速/角速度反复换向。配平巡航（去风、4500 m、150/240/340/400/420 m/s、中性杆量 25 s）的瞬态最大 |ωx| 0.60/0.18/0.005/0.06/0.55°/s，8–25 s 段最大 0.27/0.10/0.005/0.03/0.11°/s；过载全程满足测试阈值 minN>0.72、maxN<1.3（150 m/s 起始瞬态最低约 0.78）。高速带杆：去风、3000 m、0.35 杆量 3 s 后松杆 8 s，410/460/500 m/s 起步的最大 |ωx| 1.8/1.8/2.2°/s、最大 n 2.17/2.32/2.31，松杆 6 s 后 |ωx|<0.3°/s 且无换向。
 * `attitudeAssist=false`：杆量直通。
 * `autoCoordination=true`：`effYaw += clamp(0.35(2.0·β + 0.5·ωy), ±0.5)`（β>0 → 右舵修正；ωy 阻尼）。
 * `envelopeProtection=true`：`|α| > 0.85·α_s` 且杆量会让 α 更大 → effPitch=0；`n_z>6.0` 且 effPitch>0 → 0；`n_z<−3.0` 且 effPitch<0 → 0；`V<55 m/s` 且 effPitch>0.15 → 0.15。**只改杆量、不改状态**。
 * `setManualSettings` 夹紧 `maxBankDeg∈[5,85]`，布尔量仅接受 boolean。
+* 回归测试：`tests/sim/manual-sas.test.ts`（4 项：去风加速到 420 m/s 以上、默认风(0.15) 加速到 420 m/s 以上、150–420 m/s 配平巡航、`manualSasGainDivisor` 调度系数）。其它机动/控制分配/气动/风场公式与 `SimEngine` 状态机均未改。
 
 ### 8.4 自动改出（`createRecoveryController`）
 `roll = clamp(−1.8·rollRad + 0.35·ωz)`；`α_target=6°`，`pitch = clamp(2.6·errα + I − 0.18·ωx)`（`iMax 0.6`，ki 0.6）；`n_z>5.5` 停拉、`n_z<−2.5` 停推；yaw 协调；`throttle = max(manual.throttle, 0.9)`、AB=0、airbrake=0、gearDown=false（只生成指令）。运行条件与 35 s 超时见 §3 步骤 11。`cancelRecovery()` 立即交还手动 SAS。
+
+### 8.5 高马赫推进 WHAT-IF（最高速度约 M7，2026-12-31 增补）
+> **WHAT-IF / SIM 假设**：用户要求“最高速度可以到达 7 马赫”。模型原始冲压/密度失效与 0.0205 高超声速零升阻力在约 M1.9 就推力=阻力，物理上到不了 M7。为演示 M7 包线，在 `DEFAULT_AIRCRAFT_CONFIG.propulsion` 新增**组合循环增推**假设（不是 J-36 公开能力，不是实机数据）：
+
+* 配置字段：`highMachBoostStartMach=1.9`、`highMachBoostFullMach=2.6`、`highMachBoostFadeStartMach=6.85`、`highMachBoostFadeEndMach=7.45`、`highMachThrustMultiplier=8.0`、`highMachTsfcScale=0.2`。
+* 推力（`propulsion.ts` 的 `highMachBoostFactor(mach, config)`）：`boost = 1 + (mult−1)·smoothstep(start, full, M)·(1 − smoothstep(fadeStart, fadeEnd, M))`；`computeThrustTarget` 的 `tTargetN = tCommandN · lapseFactor · boost`（`ThrustTargetResult.highMachBoostFactor` 可读）。`M ≤ 1.9` 时 boost 恒为 1，所以所有亚/跨声速行为、M1–M6 机动、TVC/阻力公式、既有测试基线**逐位不变**。
+* 耗油（`fuelFlowKgPerS(..., mach=0)`）：增推段按 `1 − (1−highMachTsfcScale)·(boost−1)/(mult−1)` 缩放 TSFC；`SimEngine.step` 传入步初快照的 Mach。低马赫（或省略第 4 参）时系数为 1，与旧公式一致。
+* 软上限：增推在 M6.85 之后衰减、M7.45 归 1，配合随 V² 增长的阻力，持续最高速度由推力=阻力自然决定在 **M7.0–7.3**（静风、油门 1、加力 1、松杆）：12 km ≈6.96（从 M7 注入 30 s 后；低于 13 km 阻力更大）、14 km **7.02–7.03**、16 km **7.08–7.09**、18 km 7.12、22 km 7.19、26 km 7.24、30 km 7.27。
+* 达到 M7 的实测路径（去风、半自动手动模式、油门 1 + 加力 1）：16000 m 高度、M0.85 起步、松杆保持高度 → M2.0 约 319 s（余油 ≈8,165 kg）→ **首次 M7.0 约 403 s（余油 ≈6,420 kg）**，408 s 达峰值 M7.09，520 s 末 M7.08、余油 ≈1,233 kg；14000 m 同条件 M7.0 约 381 s（余油 ≈5,722 kg）。从低空起飞（键盘 `Shift+S` 小杆量 0.2 或触控摇杆拖到 20%）：1800 m、180 m/s 起步，全加力、pitch 0.20 稳定爬升到 14000 m（约 223 s）后松杆保持高度 → **首次 M7.0 约 554 s（余油 ≈2,867 kg）**，558 s 达 7.03，燃油在约 615 s 耗尽前一直保持 M7 量级。18000 m 从 M0.85 起步因空气稀薄无法维持（会掉速回落），需要先在高速度/更低高度进入。
+* 控制稳定性：§8.3 的动压调度让外环回路增益在 M7 仍保持 ≈0.3–0.5（不发散）。注入 M7.0 保持 30 s（去风，手动 SAS 松杆）：16 km 晚段 |ωx|≤0.13°/s、n 0.25–4.52（初始配平瞬态）；22/26/30 km 晚段 |ωx|≤0.04°/s、n 分别 0.76–2.32 / 0.90–1.51 / 0.84–1.07；三轴无持续振荡（|ωy|、|ωz|≈0）。M7.3 注入同理（22–30 km n 0.66–2.63）。M7 下 0.15 杆量 2 s 后松杆（14/16/22 km）：最大 |ωx| 2.1–2.9°/s，松杆 4 s 后 <0.4°/s，无抖振换向。
+* 告警/包线：`WARNING_THRESHOLDS.machHigh` 从 2.2 改为 **7.0**（`mach-high` 提示“马赫数超过仿真包线”仅在 M>7.0 时出现）；高度上限仍 20 km（`altitude-ceiling`），M7 正常在 14–17 km 内达成，无需改高度包线。ISA 仍为 −500–32000 m。
+* 已知局限（如实）：① 无高超声速气动加热/热结构/进气道畸变/发动机热管理模型；② `cd0` 在 M1.3 以上保持常数 0.0205，升力线斜率/控制效率不随马赫衰减；③ 增推为经验参数（非任何真实发动机循环模型），只是为了可重复地演示 M7 包线的 WHAT-IF；④ 默认场景仍从 3000 m 起飞，爬到 15 km 左右并保持全加力是玩家手动步骤，低空加速仍受原始包线限制（M1.28 @ 3 km）；⑤ 3 km 起飞路径在爬升阶段会有失速/迎角告警，是手动机动导致的，不是 SAS 振荡。
+* 回归测试：`tests/sim/high-mach.test.ts`（4 项：增推仅作用于 M>1.9 且 M7.45 归 1、16 km 满加力加速到 ≥M7.0 且高度/俯仰稳定并有余油、注入 M7 在 16–30 km 保持无三轴振荡、`mach-high` 门限 7.0）。
 
 ## 9. 机动运行器与控制器
 
@@ -280,7 +296,7 @@ tvcPitchDeg = clamp(−tvcMaxPitchDeg·pitch, ±15),  tvcYawDeg = clamp(−tvcMa
 | `beta-high` | `abs(β) > 15°` | caution | deg / deg |
 | `g-pos-limit` | `n_z > 6.0` | caution | g / g |
 | `g-neg-limit` | `n_z < −3.0` | caution | g / g |
-| `mach-high` | `M > 2.2`（仿真建议上限） | caution | – |
+| `mach-high` | `M > 7.0`（仿真建议上限；M>M7 来自 §8.5 高马赫增推 WHAT-IF 的软上限） | caution | – |
 | `altitude-floor` | `AGL < 150 m` | caution | m / m |
 | `altitude-ceiling` | `altitudeMSL > 20000 m` | caution | m / m |
 | `fuel-low` | `fuel < 0.15·fuelCapacityKg` | caution | kg / kg |
@@ -292,7 +308,7 @@ tvcPitchDeg = clamp(−tvcMaxPitchDeg·pitch, ±15),  tvcYawDeg = clamp(−tvcMa
 
 `warnings` 每快照按上表顺序重建（`readonly LimitWarning[]`）。包线并非硬性“不可越过”：告警为提示；保护只作用于手动 SAS 杆量；机动控制器各自有 G/α 限制与姿态治理。硬性 safety：`agl<15 m` 的机动中止/改出、`durationLimitS` 超时、数值保护。
 
-**包线（本模型可用域，SIM 约定）**：ISA `[-500, 32000] m`；初始场景 0–20 km 之外仍有 32 km ISA 扩展；速度建议 `M ≤ 2.2`；过载提示 ±6/−3 g；任何越界都产生确定性的告警或保护，而不是静默。
+**包线（本模型可用域，SIM 约定）**：ISA `[-500, 32000] m`；初始场景 0–20 km 之外仍有 32 km ISA 扩展；速度建议 `M ≤ 7.0`（M7 由 §8.5 的 WHAT-IF 组合循环增推实现；M≤1.9 段与旧模型逐位一致）；过载提示 ±6/−3 g；任何越界都产生确定性的告警或保护，而不是静默。
 
 ## 11. 参数来源与不确定度
 
@@ -304,7 +320,7 @@ tvcPitchDeg = clamp(−tvcMaxPitchDeg·pitch, ±15),  tvcYawDeg = clamp(−tvcMa
 ## 12. 测试与实测结果
 
 ### 12.1 运行命令与覆盖
-`npx vitest run tests/sim` → **6 files / 74 tests passed**（本机，2026-12-29；~4.5 s）。
+`npx vitest run tests/sim` → **8 files / 82 tests passed**（本机，2026-12-31 更新；含新增 `manual-sas.test.ts` 4 项与 `high-mach.test.ts` 4 项）。
 
 | 测试文件 | 主要断言 |
 |---|---|
@@ -314,6 +330,8 @@ tvcPitchDeg = clamp(−tvcMaxPitchDeg·pitch, ±15),  tvcYawDeg = clamp(−tvcMa
 | `sim-engine.test.ts` (27) | 配置深度合并/冻结/P2 校验、风合并/seed、快照隔离、dt 校验/暂停冻结、inspect、5,000 步确定性、任意帧分块一致、reset 可重现、`Math.random` 禁用、无动力滑翔能量不增、着陆不穿地、起落架 10 s、SAS/包线/改出、生命周期/接管、静态扫描（无 RNG/时钟、控制器不写状态、只 import shared+sim） |
 | `maneuvers.test.ts` (19) | M1–M6 全部完成、进度单调、各阶段访问、M1 无加力/n≈1/推力减半对照、M2 俯仰与 G 区间、M3 G 上限与速度衰减/诱导阻力、M4 AoA/TVC/姿态、M5 ±滚转/侧滑、M6 减速段窗口/减速板对照、生命周期/接管/恢复/确定性/消毒器 |
 | `performance.test.ts` (2) | NFR-005 步耗时上界（热身 500 步、测量 2,000 步）；长时运行与 reset 后状态清洁 |
+| `manual-sas.test.ts` (4) | 去风/默认风(0.15) 从 180 m/s 加速到 420 m/s 以上的中性杆量稳定性、150–420 m/s 配平巡航、`manualSasGainDivisor` 动压调度系数 |
+| `high-mach.test.ts` (4) | 高马赫 WHAT-IF 增推窗口与燃油缩放、16 km 满加力加速到 M7+ 且高度/俯仰稳定并有余油、注入 M7 保持 16–30 km 无振荡、`mach-high` 门限 7.0 |
 
 ### 12.2 实测机动结果（`runManeuver`，风关闭；默认 48 t/11 t 燃油）
 

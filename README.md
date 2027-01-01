@@ -6,6 +6,13 @@
 
 **🔗 在线演示（GitHub Pages）**：<https://mzmpy.github.io/aircraft-carrier/>
 
+> **2026-12-31 晚更新（当前源码状态）**
+> - 气流示踪重写为**连续流线带**（层流流线 + 双侧翼尖涡丝 + 尾流紊流示踪，湍流越强摆动/琥珀色越明显）；云层重写为**更多更小云瓣**（每簇 14/9/5）+ 无硬切边的体积感着色。详见 [environment-notes.md §14](docs/environment-notes.md) 与 [CPU 镜像预览说明](docs/evidence/environment/flow-cloud/README.md)。
+> - 修复高速时手动 SAS 的俯仰振荡/上下摇动：改为载荷因数→俯仰角速度→杆量级联 + 外环增益随动压/速度调度（覆盖到 420 m/s 以上与默认湍流；[flight-model.md §8.3](docs/flight-model.md)）。
+> - **高马赫 WHAT-IF（M7）**：按“最高速度可达 7 马赫”增补组合循环增推假设（M1.9 以上渐入、M6.85 以上渐出；M≤1.9 逐位不变），满加力在 14–16 km 可加速到约 **M7.0**（软上限随高度 M7.0–7.3）；`mach-high` 告警门限改为 M7.0。这是 SIM WHAT-IF，不是 J-36 实测/公开能力（[flight-model.md §8.5](docs/flight-model.md)）。
+> - 键盘细杆量：按住 `Shift` 再按姿态键 = **0.2 小杆量**（`Shift+S/↓` 拉杆抬头、`Shift+W/↑` 推杆低头、`Shift+A/D` 滚转），普通键仍为满杆 ±1，帮助面板已同步。
+> - 本轮验证：`tsc --noEmit` exit 0、`vite build` exit 0、`vitest run` **44 files / 333 tests passed**、新 shader 通过 glslang 离线编译。本机无法启动无头浏览器（Edge `0x80000003`），**无本轮真实 WebGL2 截图 / GPU 帧时间**（见 §14.4）；下方 t16 评审与旧测试数字为历史记录。
+
 | 最终状态（t16 独立评审） | 证据 |
 |---|---|
 | **verdict: PASS** — 49 项可验证 Must：30 PASS / 19 PARTIAL（仅浏览器专属子判据）/ **0 FAIL**；3 项 Should 全部 PASS | [review-report.md](docs/review-report.md) · [final-report.md](docs/final-report.md) |
@@ -92,7 +99,8 @@ npx playwright test               # 配置自动启动 127.0.0.1:4173 dev server
 
 | 范围 | 输入 | 行为 |
 |---|---|---|
-| 舞台聚焦 | `W/S` 或 `↑/↓` | 推杆低头 / 拉杆抬头；有效杆量先切到 assisted manual，再送 `ControlInput` 物理管线 |
+| 舞台聚焦 | `W/S` 或 `↑/↓` | 推杆低头 / 拉杆抬头（满杆 ±1）；有效杆量先切到 assisted manual，再送 `ControlInput` 物理管线 |
+| 舞台聚焦 | `Shift+W/S`（或 `Shift+↑/↓`）、`Shift+A/D` | **小杆量 0.2（20%）**：推/拉或左/右滚，按住保持；SAS 下 pitch 0.2 = 目标过载 1.5 g。触控摇杆拖到 20% 等效 |
 | 舞台聚焦 | `A/D` 或 `←/→`；`Q/E` | 左/右滚；左/右偏航 |
 | 全局（非文本/下拉/可编辑；抽屉打开时不接管） | `=`/`PageUp`；`-`/`PageDown` | 油门 ±0.45/s（按住），clamp 0–1 |
 | 全局 | `X` / `B` / `G` | 加力 / 减速板 / 起落架命令切换（加力仍受 85% MIL 门限） |

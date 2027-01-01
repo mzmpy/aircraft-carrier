@@ -1,23 +1,23 @@
 {
   "generatedBy": "tests/qa/qa-metrics.test.ts",
   "environment": {
-    "node": "v22.20.0",
+    "node": "v24.16.0",
     "platform": "win32",
     "arch": "x64"
   },
   "airbrake15s": {
     "off": {
-      "speedMps": 120.68788748860865,
-      "kineticEnergyPerKg": 7282.78309323153,
+      "speedMps": 116.58209769375159,
+      "kineticEnergyPerKg": 6795.69275133772,
       "meanSbrDeg": 0
     },
     "on": {
-      "speedMps": 62.09644232042945,
-      "kineticEnergyPerKg": 1927.984074427211,
+      "speedMps": 60.88060589120021,
+      "kineticEnergyPerKg": 1853.224086839821,
       "meanSbrDeg": 50
     },
-    "kineticDeltaJPerKg": 5354.799018804319,
-    "speedDeltaMps": 58.5914451681792
+    "kineticDeltaJPerKg": 4942.468664497899,
+    "speedDeltaMps": 55.70149180255138
   },
   "unpoweredGlide20s": {
     "initialSpecificEnergy": 136673.15,
@@ -37,35 +37,35 @@
     "high": {
       "aircraftTriangles": 118318,
       "aircraftDraws": 71,
-      "envTriangles": 97370,
+      "envTriangles": 143276,
       "envDraws": 10,
       "airflowStreaks": 1600,
       "cloudLayers": 3,
-      "cloudBillboards": 1085
+      "cloudBillboards": 1638
     },
     "medium": {
       "aircraftTriangles": 50524,
       "aircraftDraws": 67,
-      "envTriangles": 63006,
+      "envTriangles": 88776,
       "envDraws": 10,
       "airflowStreaks": 900,
       "cloudLayers": 3,
-      "cloudBillboards": 495
+      "cloudBillboards": 780
     },
     "low": {
       "aircraftTriangles": 17112,
       "aircraftDraws": 42,
-      "envTriangles": 33536,
+      "envTriangles": 44864,
       "envDraws": 9,
       "airflowStreaks": 400,
       "cloudLayers": 2,
-      "cloudBillboards": 160
+      "cloudBillboards": 224
     }
   },
   "simStepBenchmark": {
     "warmupSteps": 1000,
     "measuredSteps": 5000,
-    "averageMsPerStep": 0.025440220000000045
+    "averageMsPerStep": 0.09698661999999968
   },
   "note": "Node-only numeric measurements; browser GPU FPS, draw calls and pixel layout remain UNVERIFIED in this sandbox."
 }
