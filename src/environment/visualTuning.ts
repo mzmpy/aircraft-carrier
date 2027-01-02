@@ -51,6 +51,12 @@ export interface EnvironmentVisualTuning {
   clouds: {
     /** Optical-depth self-shadow strength inside puff clusters (0..2). */
     selfShadowStrength: number;
+    /** Cluster-scale sun occlusion from the CPU chord through the whole cloud (0..1). */
+    clusterShadowStrength: number;
+    /** Relief-lighting strength of the erosion gradient on the puff normal (0..1.5). */
+    reliefStrength: number;
+    /** Convective evolution speed of the shape/detail noise fields (0 freezes the clouds). */
+    motionScale: number;
     /** Per-puff extinction densities: [low, mid, high]; higher = more solid body. */
     densityExtinction: readonly [number, number, number];
     /** Forward-scattered silver-rim brightness multiplier. */
@@ -88,11 +94,14 @@ export const ENV_VISUAL_TUNING: EnvironmentVisualTuning = {
     reflectionStrength: 1.0,
   },
   clouds: {
-    selfShadowStrength: 1.0,
+    selfShadowStrength: 1.05,
+    clusterShadowStrength: 0.9,
+    reliefStrength: 0.9,
+    motionScale: 1.0,
     densityExtinction: [3.6, 2.8, 1.9],
     silverLining: 0.9,
     horizonFusion: 0.36,
-    nearFadeMeters: [1350, 950, 680],
+    nearFadeMeters: [240, 280, 360],
     opacityScale: [1.0, 0.95, 1.0],
   },
 };

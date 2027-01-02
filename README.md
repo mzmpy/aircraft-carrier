@@ -6,7 +6,17 @@
 
 **🔗 在线演示（GitHub Pages）**：<https://mzmpy.github.io/aircraft-carrier/>
 
-> **2026-12-31 晚更新（当前源码状态）**
+> **2027-01-01 更新（云层渲染升级，当前源码状态）**
+> - 云体雕刻从带剪切的 2D 噪声改为**真 3D 值噪声 + 解析梯度**，彻底去掉近景的竖向“帘幕/柱子”和斜向刷痕；轮廓由**每簇共享的云种包络**融合圆瓣云片雕出，不再是一张张独立椭圆。
+> - **云种形态各异**：低层 humilis / mediocris / congestus（顺风倾斜高塔）/ stratiformis（沿风拉长层积云带）；中层 stratiformis / floccus / lenticularis（平滑荚状透镜）；高层 fibratus / uncinus（波状钩卷云）/ spissatus；由簇哈希 + 大尺度天气带确定性选择，解析入云密度与渲染同形。
+> - **远近自适应**：近景 `nearFadeMeters` [1350,950,680] → [240,280,360] 不再提前消失，新增近距细节八度与 3D billow floret 法线；远景细节随距离柔化；受光/背光用**定向光学厚度 + 锐化 wrap + 蓝灰云底**强化体积感（近景云区亮度标准差约 14→30）。
+> - **第二轮细化**：按包络边缘加权的侵蚀让轮廓更絮状自然；厚云芯水路径更深；日落/暮光太阳贴地平线时云底/云侧受暖色余晖照亮（不再暗成剪影），远处卷云渐隐；同时把细节噪声改为无梯度 3D 值噪声、远处跳过 billow 第二八度以降低着色成本。详见 [environment-notes.md §15.5](docs/environment-notes.md)。
+> - **修复直线分界**：billow 第二八度距离阈值改为 0.25–0.45 平滑淡入（消除约 15.5 km 处的云片明暗分界）；高层卷云加入高度方向纤维/垂直噪声并在掠射角淡出（消除同高度/远地平线处薄云被压成笔直横线）；层积云带/高积云等“薄饼”云种加厚并加垂直域扭曲（消除低于云层斜看时平板边缘压成的笔直分界线）。见 [§15.6–§15.7](docs/environment-notes.md)。
+> - **中层高积云重做（§15.8）**：高积云由光滑平盘改为碎块状 patchwork（新增 ~1 km 级 clump/gaps 切分、边缘柔化、细节保留到 36 km、物种概率改为 54% stratiformis / 36% floccus / 10% lenticularis、中层 12 片更小云瓣）；近处巨幅云片平滑淡出；卷云加厚并加强低仰角/远距渐隐，消除细白线残留。
+> - **近景云体凝聚化（§15.9）**：低层云瓣改为 22 片 × 更小尺寸、splat 平台加宽、包络对比重映射清除游离碎屑、边缘高频侵蚀减弱、billow 法线与 crevice 明暗柔化、云内环境光下限抬高——近看不再是“棉花球/气泡 + 白色碎点”，而是连贯的花椰菜状云体（CPU 镜像 2× 近景验证；near-zoom 亮度 mean≈187 / std≈32）。
+> - 详见 [environment-notes.md §15](docs/environment-notes.md) 与 [CPU 镜像预览（非 WebGL 截图）](docs/evidence/environment/cloud-realism/README.md)。验证：`tsc --noEmit`、`npm run build`、`vitest run` **45 files / 336 tests passed**、glslang 离线编译 OK；本机仍无真实 WebGL2 截图/GPU 帧时间。
+
+> **2026-12-31 晚更新**
 > - 气流示踪重写为**连续流线带**（层流流线 + 双侧翼尖涡丝 + 尾流紊流示踪，湍流越强摆动/琥珀色越明显）；云层重写为**更多更小云瓣**（每簇 14/9/5）+ 无硬切边的体积感着色。详见 [environment-notes.md §14](docs/environment-notes.md) 与 [CPU 镜像预览说明](docs/evidence/environment/flow-cloud/README.md)。
 > - 修复高速时手动 SAS 的俯仰振荡/上下摇动：改为载荷因数→俯仰角速度→杆量级联 + 外环增益随动压/速度调度（覆盖到 420 m/s 以上与默认湍流；[flight-model.md §8.3](docs/flight-model.md)）。
 > - **高马赫 WHAT-IF（M7）**：按“最高速度可达 7 马赫”增补组合循环增推假设（M1.9 以上渐入、M6.85 以上渐出；M≤1.9 逐位不变），满加力在 14–16 km 可加速到约 **M7.0**（软上限随高度 M7.0–7.3）；`mach-high` 告警门限改为 M7.0。这是 SIM WHAT-IF，不是 J-36 实测/公开能力（[flight-model.md §8.5](docs/flight-model.md)）。

@@ -14,6 +14,7 @@ export {
   cloudClustersInRange,
   cloudClusterCenterAtTime,
   CLOUD_LAYERS,
+  CLOUD_SPECIES,
   EARTH_RADIUS_M,
   SUN_AZIMUTH_RAD,
   SCALE_HEIGHT_M,
@@ -21,7 +22,7 @@ export {
   IN_CLOUD_EXTINCTION,
   CURVATURE_START_M,
 } from './pure';
-export type { SkySample, CloudLayerSpec, CloudCluster } from './pure';
+export type { SkySample, CloudLayerSpec, CloudSpeciesSpec, CloudCluster } from './pure';
 export { CLOUD_TIERS } from './clouds';
 export { TERRAIN_TIERS } from './terrain';
 export { AIRFLOW_MAX_STREAKS, AIRFLOW_BOX_HALF, AIRFLOW_RIBBON_SEGMENTS } from './airflow';

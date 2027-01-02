@@ -173,19 +173,89 @@ export const CLOUD_LAYERS: readonly CloudLayerSpec[] = [
   {
     id: 'low', altitudeM: 2300, halfThicknessM: 1050, cellM: 9000, coverage: 0.5,
     radiusMinM: 2200, radiusMaxM: 4200, driftX: 7, driftZ: -3,
-    strength: 0.9, shadowWeight: 0.85, puffs: 14, opacity: 0.92, viewRadiusM: 52000,
+    strength: 0.9, shadowWeight: 0.85, puffs: 22, opacity: 0.92, viewRadiusM: 52000,
   },
   {
     id: 'mid', altitudeM: 5500, halfThicknessM: 720, cellM: 14000, coverage: 0.42,
     radiusMinM: 4200, radiusMaxM: 7800, driftX: 11, driftZ: -5,
-    strength: 0.74, shadowWeight: 0.45, puffs: 9, opacity: 0.72, viewRadiusM: 72000,
+    strength: 0.74, shadowWeight: 0.45, puffs: 12, opacity: 0.72, viewRadiusM: 72000,
   },
   {
     id: 'high', altitudeM: 10000, halfThicknessM: 440, cellM: 26000, coverage: 0.42,
     radiusMinM: 7000, radiusMaxM: 13000, driftX: 16, driftZ: -8,
-    strength: 0.62, shadowWeight: 0.14, puffs: 5, opacity: 0.5, viewRadiusM: 98000,
+    strength: 0.62, shadowWeight: 0.14, puffs: 6, opacity: 0.5, viewRadiusM: 98000,
   },
 ];
+
+/**
+ * Per-species shape of a cloud cluster. The same factors drive both the analytic density (in-cloud
+ * whiteout / shadows) and the billboard shader (via aCluster / aThick / aForm), so what you see and
+ * what you fly through stay consistent.
+ *   envRadiusFactor     horizontal semi-axis (across wind) relative to radiusM
+ *   envThicknessFactor  vertical semi-axis relative to thicknessM (cluster centre stays at layer altitude)
+ *   alongStretch        wind-aligned semi-axis relative to envRadiusFactor
+ *   shear               downwind lean at yN = 1, in units of envRadius
+ *   baseCut             normalised y (in [-1, 1]) of the flat cloud base; <= -2 disables it
+ *   densityFactor       opacity / density multiplier for this species
+ */
+export interface CloudSpeciesSpec {
+  readonly name: string;
+  readonly envRadiusFactor: number;
+  readonly envThicknessFactor: number;
+  readonly alongStretch: number;
+  readonly shear: number;
+  readonly baseCut: number;
+  readonly densityFactor: number;
+}
+
+/**
+ * Species tables per layer, ordered by species index:
+ *   low  (cumulus family):   0 humilis, 1 mediocris, 2 congestus, 3 stratiformis
+ *   mid  (altocumulus):      0 stratiformis, 1 floccus, 2 lenticularis
+ *   high (cirrus family):    0 fibratus, 1 uncinus, 2 spissatus
+ */
+export const CLOUD_SPECIES: readonly (readonly CloudSpeciesSpec[])[] = [
+  [
+    { name: 'humilis', envRadiusFactor: 0.95, envThicknessFactor: 0.55, alongStretch: 1.12, shear: 0.04, baseCut: -0.87, densityFactor: 0.92 },
+    { name: 'mediocris', envRadiusFactor: 0.86, envThicknessFactor: 0.72, alongStretch: 1.00, shear: 0.10, baseCut: -0.67, densityFactor: 1.00 },
+    { name: 'congestus', envRadiusFactor: 0.68, envThicknessFactor: 0.86, alongStretch: 0.92, shear: 0.26, baseCut: -0.56, densityFactor: 1.06 },
+    // Rolling stratocumulus bank: wide and lower than the cumulus towers, but thick enough (and
+    // carved by the shader's vertical undulation) not to read as a paper-thin pancake edge-on.
+    { name: 'stratiformis', envRadiusFactor: 0.86, envThicknessFactor: 0.56, alongStretch: 1.30, shear: 0.05, baseCut: -0.72, densityFactor: 0.96 },
+  ],
+  [
+    { name: 'altocumulus-stratiformis', envRadiusFactor: 0.88, envThicknessFactor: 0.72, alongStretch: 1.15, shear: 0.04, baseCut: -1.00, densityFactor: 1.00 },
+    { name: 'altocumulus-floccus', envRadiusFactor: 0.66, envThicknessFactor: 0.85, alongStretch: 0.95, shear: 0.08, baseCut: -0.72, densityFactor: 1.02 },
+    { name: 'altocumulus-lenticularis', envRadiusFactor: 0.74, envThicknessFactor: 0.66, alongStretch: 1.22, shear: 0.00, baseCut: -1.00, densityFactor: 1.04 },
+  ],
+  [
+    { name: 'cirrus-fibratus', envRadiusFactor: 0.90, envThicknessFactor: 0.85, alongStretch: 1.65, shear: 0.08, baseCut: -2.00, densityFactor: 0.96 },
+    { name: 'cirrus-uncinus', envRadiusFactor: 0.66, envThicknessFactor: 0.90, alongStretch: 1.30, shear: 0.18, baseCut: -2.00, densityFactor: 1.00 },
+    { name: 'cirrus-spissatus', envRadiusFactor: 0.55, envThicknessFactor: 0.78, alongStretch: 1.05, shear: 0.04, baseCut: -2.00, densityFactor: 1.08 },
+  ],
+];
+
+/** Deterministically pick the species index of a cluster from its hash roll and weather bank. */
+export function cloudSpeciesIndex(layerIndex: number, roll: number, weather: number): number {
+  const specs = CLOUD_SPECIES[layerIndex];
+  if (!specs || specs.length <= 1) return 0;
+  // Active weather banks push clusters toward the taller / denser species.
+  const v = roll + (weather - 0.5) * 0.45;
+  const u = v - Math.floor(v);
+  if (specs.length === 4) {
+    if (u < 0.20) return 0;
+    if (u < 0.56) return 1;
+    if (u < 0.84) return 2;
+    return 3;
+  }
+  if (specs.length === 3) {
+    // Altocumulus: mostly ragged patch sheets / tufts; smooth lens clouds (lenticularis) are rare.
+    if (u < 0.54) return 0;
+    if (u < 0.90) return 1;
+    return 2;
+  }
+  return Math.min(specs.length - 1, Math.floor(u * specs.length));
+}
 
 export interface CloudCluster {
   layer: number;
@@ -197,6 +267,16 @@ export interface CloudCluster {
   radiusM: number;
   thicknessM: number;
   strength: number;
+  /** Species index within CLOUD_SPECIES[layer]. */
+  species: number;
+  /** Render/analytic envelope (vertical centre stays on the layer altitude). */
+  envRadiusM: number;
+  envThicknessM: number;
+  alongStretch: number;
+  shear: number;
+  baseCut: number;
+  /** Per-cluster [0,1) phase so shared noise fields carve every cloud differently. */
+  phase: number;
 }
 
 /** Deterministic cluster for cell (ix, iz) at time 0; null when the cell is clear. */
@@ -211,15 +291,30 @@ export function cloudClusterAt(layerIndex: number, ix: number, iz: number, seed:
   const h4 = hashInt2(ix, iz, s + 404);
   const h5 = hashInt2(ix, iz, s + 405);
   const h6 = hashInt2(ix, iz, s + 406);
+  const x = (ix + 0.18 + 0.64 * h2) * layer.cellM;
+  const z = (iz + 0.18 + 0.64 * h3) * layer.cellM;
+  const radiusM = layer.radiusMinM + (layer.radiusMaxM - layer.radiusMinM) * h4;
+  const thicknessM = layer.halfThicknessM * (0.68 + 0.64 * h5);
+  const strength = layer.strength * (0.74 + 0.26 * h6);
+  const weather = valueNoise2(x / 46000 + 3.7, z / 46000 - 9.1, seed + 9001 + layerIndex * 37);
+  const species = cloudSpeciesIndex(layerIndex, hashInt2(ix, iz, s + 407), weather);
+  const spec = CLOUD_SPECIES[layerIndex][species];
   return {
     layer: layerIndex,
     ix,
     iz,
-    x: (ix + 0.18 + 0.64 * h2) * layer.cellM,
-    z: (iz + 0.18 + 0.64 * h3) * layer.cellM,
-    radiusM: layer.radiusMinM + (layer.radiusMaxM - layer.radiusMinM) * h4,
-    thicknessM: layer.halfThicknessM * (0.68 + 0.64 * h5),
-    strength: layer.strength * (0.74 + 0.26 * h6),
+    x,
+    z,
+    radiusM,
+    thicknessM,
+    strength,
+    species,
+    envRadiusM: radiusM * spec.envRadiusFactor,
+    envThicknessM: thicknessM * spec.envThicknessFactor,
+    alongStretch: spec.alongStretch,
+    shear: spec.shear,
+    baseCut: spec.baseCut,
+    phase: hashInt2(ix, iz, s + 408),
   };
 }
 
@@ -251,6 +346,12 @@ function layerDensityAt(layerIndex: number, x: number, y: number, z: number, tim
   const t = Number.isFinite(timeSimS) ? timeSimS : 0;
   const bx = x - layer.driftX * t;
   const bz = z - layer.driftZ * t;
+  const driftLen = Math.max(1e-6, Math.hypot(layer.driftX, layer.driftZ));
+  const wdx = layer.driftX / driftLen;
+  const wdz = layer.driftZ / driftLen;
+  // Wind-aligned basis matching the billboard shader: wdir along drift, sdir to its right.
+  const sdx = wdz;
+  const sdz = -wdx;
   const ix0 = Math.floor(bx / layer.cellM);
   const iz0 = Math.floor(bz / layer.cellM);
   let best = 0;
@@ -258,16 +359,22 @@ function layerDensityAt(layerIndex: number, x: number, y: number, z: number, tim
     for (let dx = -1; dx <= 1; dx += 1) {
       const c = cloudClusterAt(layerIndex, ix0 + dx, iz0 + dz, seed);
       if (!c) continue;
-      const nx = (bx - c.x) / c.radiusM;
-      const nz = (bz - c.z) / c.radiusM;
-      const ny = (y - layer.altitudeM) / c.thicknessM;
-      const q = nx * nx + nz * nz + ny * ny;
+      const relx = bx - c.x;
+      const relz = bz - c.z;
+      const yN = (y - layer.altitudeM) / Math.max(1, c.envThicknessM);
+      const baseMask = smoothstep(c.baseCut - 0.10, c.baseCut + 0.18, yN);
+      if (baseMask <= 0) continue;
+      const along = relx * wdx + relz * wdz - c.shear * yN * c.envRadiusM;
+      const across = relx * sdx + relz * sdz;
+      const nx = along / Math.max(1, c.envRadiusM * c.alongStretch);
+      const nz = across / Math.max(1, c.envRadiusM);
+      const q = nx * nx + nz * nz + yN * yN;
       if (q >= 1.21) continue;
       const r = Math.sqrt(q);
       // Lumpy boundary: low-frequency value noise perturbs the radial distance.
       const lump = (valueNoise2(bx / (c.radiusM * 0.6) + 13.7, bz / (c.radiusM * 0.6) - 7.3, seed + 91 + layerIndex * 131) - 0.5) * 0.38;
-      const rr = clamp(r + lump * (1 - 0.6 * Math.abs(ny)), 0, 1.3);
-      const d = (1 - smoothstep(0.32, 1.0, rr)) * c.strength;
+      const rr = clamp(r + lump * (1 - 0.6 * Math.min(1, Math.abs(yN))), 0, 1.3);
+      const d = (1 - smoothstep(0.32, 1.0, rr)) * c.strength * baseMask;
       if (d > best) best = d;
     }
   }

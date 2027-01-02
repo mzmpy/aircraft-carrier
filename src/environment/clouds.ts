@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { QualityTier } from '../shared/contracts';
 import { hashInt2 } from '../shared/prng';
 import {
-  CLOUD_LAYERS, clamp01, cloudClustersInRange, smoothstep, sunDirection,
+  CLOUD_LAYERS, CLOUD_SPECIES, clamp01, cloudClustersInRange, smoothstep, sunDirection, valueNoise2,
 } from './pure';
 import { CLOUD_FRAGMENT, CLOUD_VERTEX } from './shaders';
 import type { EnvUniforms } from './uniforms';
@@ -33,6 +33,11 @@ interface PuffRecord {
   sx: number; sy: number;
   seed: number; puff: number;
   density: number;
+  /** Owning cluster species envelope (time-0 centre) shared by every puff of the same cloud. */
+  ccx: number; ccy: number; ccz: number; crad: number; cthick: number;
+  /** Species shape: along-wind stretch, downwind shear, flat-base cut, noise phase. */
+  fStretch: number; fShear: number; fBaseCut: number; fPhase: number;
+  species: number;
 }
 
 interface LayerRuntime {
@@ -74,6 +79,9 @@ function makeCloudMaterial(shared: EnvUniforms, layerIndex: number, opacity: num
       uGroundColor: shared.uGroundColor,
       uHazeColor: shared.uHazeColor,
       uCloudFogColor: shared.uCloudFogColor,
+      uZenith: shared.uZenith,
+      uHorizon: shared.uHorizon,
+      uRenderOrigin: shared.uRenderOrigin,
       uSunIntensity: shared.uSunIntensity,
       uHemiIntensity: shared.uHemiIntensity,
       uHazeDensity: shared.uHazeDensity,
@@ -81,10 +89,14 @@ function makeCloudMaterial(shared: EnvUniforms, layerIndex: number, opacity: num
       uTime: shared.uTime,
       uDetailScale: shared.uDetailScale,
       uStreakDir: { value: streakDir },
+      uDrift: { value: new THREE.Vector2(layer.driftX, layer.driftZ) },
       uOpacity: { value: opacity * ct.opacityScale[layerIndex] },
       uMaxDist: { value: maxDist },
       uNearFadeM: { value: ct.nearFadeMeters[layerIndex] },
       uSelfShadow: { value: ct.selfShadowStrength },
+      uClusterShadow: { value: ct.clusterShadowStrength },
+      uRelief: { value: ct.reliefStrength },
+      uMotion: { value: ct.motionScale },
       uDensityExtinction: { value: ct.densityExtinction[layerIndex] },
       uSilverLining: { value: ct.silverLining },
       uHorizonFusion: { value: ct.horizonFusion },
@@ -109,10 +121,19 @@ function makeQuadGeometry(capacity: number): THREE.BufferGeometry {
   const seeds = new Float32Array(Math.max(1, capacity));
   const puffs = new Float32Array(Math.max(1, capacity));
   const densities = new Float32Array(Math.max(1, capacity));
+  const clusters = new Float32Array(Math.max(1, capacity) * 4);
+  const thicks = new Float32Array(Math.max(1, capacity));
+  const forms = new Float32Array(Math.max(1, capacity) * 4);
+  const species = new Float32Array(Math.max(1, capacity));
   densities.fill(1);
+  forms.fill(1);
   geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
   geo.setAttribute('aPuff', new THREE.InstancedBufferAttribute(puffs, 1));
   geo.setAttribute('aDensity', new THREE.InstancedBufferAttribute(densities, 1));
+  geo.setAttribute('aCluster', new THREE.InstancedBufferAttribute(clusters, 4));
+  geo.setAttribute('aThick', new THREE.InstancedBufferAttribute(thicks, 1));
+  geo.setAttribute('aForm', new THREE.InstancedBufferAttribute(forms, 4));
+  geo.setAttribute('aSpecies', new THREE.InstancedBufferAttribute(species, 1));
   return geo;
 }
 
@@ -364,70 +385,46 @@ export class CloudSystem {
       const wdx = layer.driftX / windLen;
       const wdz = layer.driftZ / windLen;
       const records: PuffRecord[] = [];
+      const gold = 2.399963229728653;
+      // More, smaller round lobes: cumulus reads as one interlocking cauliflower body (instead of
+      // ~18 separate balls) and altocumulus breaks into patchy cloudlets rather than a few giant
+      // cards smearing across the screen when flying near the mid layer's altitude.
+      const puffSizeK = layer.id === 'low' ? 0.44 : layer.id === 'mid' ? 0.44 : 0.66;
       for (const c of clusters) {
+        // Large-scale weather modulation: cloud fields come in vigorous banks (taller, denser,
+        // wider towers) and thin outliers (flat heaps, ragged veils) instead of one uniform size.
+        const weather = valueNoise2(c.x / 46000 + 3.7, c.z / 46000 - 9.1, this.seed + 9001 + rt.layerIndex * 37);
+        const spec = CLOUD_SPECIES[rt.layerIndex][c.species] ?? CLOUD_SPECIES[rt.layerIndex][0];
+        const envR = Math.max(1, c.envRadiusM);
+        const envT = Math.max(1, c.envThicknessM);
+        const stretch = c.alongStretch;
+        // Puff centres live inside the species envelope; the shared cluster field then carves the
+        // actual silhouette, so the cloud reads as one billowing mass rather than a ring of cards.
+        const yLo = c.baseCut < -1.2 ? -0.52 : Math.max(-0.84, c.baseCut + 0.14);
+        const yHi = layer.id === 'high' ? 0.62 : 0.80;
+        const ySpan = yHi - yLo;
         for (let k = 0; k < perCluster; k += 1) {
           const h = (n: number): number => hashInt2(c.ix * 97 + k * 7 + n * 13, c.iz * 61 + k * 3 + n * 29 + rt.layerIndex * 211, this.seed + 7001 + rt.layerIndex * 101);
-          let ox = 0;
-          let oz = 0;
-          let by = layer.altitudeM;
-          let sx = c.radiusM;
-          let sy = c.radiusM * 0.5;
-          let density = c.strength;
-
-          if (layer.id === 'low') {
-            // Cumulus congestus: many smaller domed lobes rising from one condensation base.
-            // A tall core tower + golden-angle shoulder lobes + low ragged flanks give a
-            // billowing silhouette instead of a few giant overlapping cards.
-            const isCore = k === 0;
-            const u = perCluster > 1 ? (k - 0.5) / (perCluster - 1) : 0;
-            const ang = k * 2.3999632 + h(1) * 0.85;
-            const radial = isCore ? 0.035 * h(2) : Math.min(0.74, 0.10 + 0.62 * Math.pow(u, 0.72)) * (0.86 + 0.20 * h(2));
-            ox = Math.cos(ang) * radial * c.radiusM;
-            oz = Math.sin(ang) * radial * c.radiusM;
-            const columnH = Math.max(460, c.thicknessM * 1.50);
-            const baseY = layer.altitudeM - c.thicknessM * 0.62;
-            const domeH = Math.pow(Math.max(0, 1 - Math.pow(radial / 0.78, 1.65)), 0.62);
-            const topFrac = isCore ? 0.96 + 0.04 * h(3) : clamp01(0.32 + 0.62 * domeH * (0.80 + 0.26 * h(3)));
-            const bottomFrac = isCore ? 0.0 : 0.006 + 0.032 * h(6);
-            const bottomY = baseY + columnH * bottomFrac;
-            const topY = baseY + columnH * Math.max(bottomFrac + 0.24, topFrac);
-            const bodyH = Math.max(300, topY - bottomY);
-            const halfW = c.radiusM * ((isCore ? 0.28 : 0.125 + 0.125 * h(4)) * (1.08 - 0.25 * radial));
-            sx = halfW * 2;
-            sy = bodyH * 1.10;
-            by = (bottomY + topY) * 0.5;
-            density = c.strength * (isCore ? 1.10 : 0.80 + 0.28 * h(7));
-          } else if (layer.id === 'mid') {
-            // Altocumulus: a patchwork sheet of smaller, flatter, ragged cloudlets aligned with
-            // the layer wind and gently draped over a soft central ridge.
-            const u = perCluster > 1 ? (k + 0.5) / perCluster : 0.5;
-            const ang = k * 2.3999632 + h(1) * 1.10;
-            const radial = 0.16 + 0.76 * Math.sqrt(u) * (0.84 + 0.22 * h(2));
-            const along = Math.cos(ang) * radial * c.radiusM * 0.96;
-            const across = Math.sin(ang) * radial * c.radiusM * 0.64;
-            ox = along * wdx - across * wdz;
-            oz = along * wdz + across * wdx;
-            const halfW = c.radiusM * (0.125 + 0.105 * h(4)) * (1.08 - 0.14 * radial);
-            const height = c.thicknessM * (0.52 + 0.56 * h(6)) * (0.74 + 0.36 * (1 - radial));
-            sx = halfW * 2;
-            sy = Math.max(220, height * 1.12);
-            by = layer.altitudeM + (h(3) - 0.5) * c.thicknessM * 0.34 - radial * c.thicknessM * 0.12;
-            density = c.strength * (0.72 + 0.30 * h(7));
-          } else {
-            // Cirrus: overlapping, wind-aligned fibrous veils stretched into long sheared bands.
-            const tAlong = perCluster > 1 ? (k + 0.5) / perCluster - 0.5 : 0;
-            const along = tAlong * 1.5 * c.radiusM + (h(1) - 0.5) * 0.24 * c.radiusM;
-            const across = (h(2) - 0.5) * 0.42 * c.radiusM;
-            ox = along * wdx - across * wdz;
-            oz = along * wdz + across * wdx;
-            const halfW = c.radiusM * (0.26 + 0.14 * h(4));
-            const halfH = halfW * (0.085 + 0.055 * h(6));
-            sx = halfW * 2;
-            sy = Math.max(280, halfH * 2.5);
-            by = layer.altitudeM + (h(3) - 0.5) * c.thicknessM * 0.40;
-            density = c.strength * (0.66 + 0.34 * h(7));
-          }
-
+          // Stratified Fibonacci distribution: evenly spread in height, golden angle in azimuth,
+          // radius stratified inside the ellipsoid cross-section.
+          const tY = (k + 0.5) / perCluster;
+          const yN = clamp01((tY + (h(2) - 0.5) * (0.7 / perCluster))) * ySpan + yLo;
+          const ang = k * gold + h(1) * 0.9;
+          const slice = Math.sqrt(Math.max(0.05, 1 - Math.min(0.95, yN * yN)));
+          const rho = slice * (0.34 + 0.56 * Math.sqrt(h(3)));
+          const alongN = Math.cos(ang) * rho;
+          const acrossN = Math.sin(ang) * rho;
+          // Wind-aligned shear: upper lobes lean downwind, matching the shader's cluster frame.
+          const alongWorld = alongN * envR * stretch + c.shear * yN * envR;
+          const acrossWorld = acrossN * envR;
+          const ox = alongWorld * wdx + acrossWorld * wdz;
+          const oz = alongWorld * wdz - acrossWorld * wdx;
+          const by = layer.altitudeM + yN * envT;
+          // Round lobes with slight random aspect; generous overlap keeps the body solid.
+          const puffR = envR * puffSizeK * (0.84 + 0.32 * h(4)) * (0.94 + 0.12 * weather);
+          const sx = puffR * 2;
+          const sy = puffR * 2 * (0.88 + 0.18 * h(6));
+          const density = c.strength * spec.densityFactor * (0.84 + 0.22 * h(7)) * (0.94 + 0.10 * weather);
           records.push({
             bx: c.x + ox,
             by,
@@ -436,6 +433,16 @@ export class CloudSystem {
             seed: h(5),
             puff: h(6),
             density: clamp01(density),
+            ccx: c.x,
+            ccy: layer.altitudeM,
+            ccz: c.z,
+            crad: envR,
+            cthick: envT,
+            fStretch: stretch,
+            fShear: c.shear,
+            fBaseCut: c.baseCut,
+            fPhase: c.phase,
+            species: c.species,
           });
         }
       }
@@ -515,9 +522,17 @@ export class CloudSystem {
       const seedAttr = geo.getAttribute('aSeed') as THREE.InstancedBufferAttribute;
       const puffAttr = geo.getAttribute('aPuff') as THREE.InstancedBufferAttribute;
       const densityAttr = geo.getAttribute('aDensity') as THREE.InstancedBufferAttribute;
+      const clusterAttr = geo.getAttribute('aCluster') as THREE.InstancedBufferAttribute;
+      const thickAttr = geo.getAttribute('aThick') as THREE.InstancedBufferAttribute;
+      const formAttr = geo.getAttribute('aForm') as THREE.InstancedBufferAttribute;
+      const speciesAttr = geo.getAttribute('aSpecies') as THREE.InstancedBufferAttribute;
       const seedArr = seedAttr.array as Float32Array;
       const puffArr = puffAttr.array as Float32Array;
       const densityArr = densityAttr.array as Float32Array;
+      const clusterArr = clusterAttr.array as Float32Array;
+      const thickArr = thickAttr.array as Float32Array;
+      const formArr = formAttr.array as Float32Array;
+      const speciesArr = speciesAttr.array as Float32Array;
       for (let slot = 0; slot < n; slot += 1) {
         const i = order[slot];
         const rec = rt.records[i];
@@ -529,11 +544,28 @@ export class CloudSystem {
         seedArr[slot] = rec.seed;
         puffArr[slot] = rec.puff;
         densityArr[slot] = rec.density;
+        // Live species envelope in render space: the shader derives the shared silhouette, Normal
+        // field and sun chord of the whole cloud from it, so puffs merge into one body.
+        const co = slot * 4;
+        clusterArr[co] = rec.ccx + layer.driftX * t - originX;
+        clusterArr[co + 1] = rec.ccy;
+        clusterArr[co + 2] = rec.ccz + layer.driftZ * t - originZ;
+        clusterArr[co + 3] = rec.crad;
+        thickArr[slot] = rec.cthick;
+        formArr[co] = rec.fStretch;
+        formArr[co + 1] = rec.fShear;
+        formArr[co + 2] = rec.fBaseCut;
+        formArr[co + 3] = rec.fPhase;
+        speciesArr[slot] = rec.species;
       }
       mesh.instanceMatrix.needsUpdate = true;
       seedAttr.needsUpdate = true;
       puffAttr.needsUpdate = true;
       densityAttr.needsUpdate = true;
+      clusterAttr.needsUpdate = true;
+      thickAttr.needsUpdate = true;
+      formAttr.needsUpdate = true;
+      speciesAttr.needsUpdate = true;
     }
   }
 

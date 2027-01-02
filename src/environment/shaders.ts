@@ -714,6 +714,10 @@ export const CLOUD_VERTEX = /* glsl */ `
 attribute float aSeed;
 attribute float aPuff;
 attribute float aDensity;
+attribute vec4 aCluster;
+attribute float aThick;
+attribute vec4 aForm;
+attribute float aSpecies;
 uniform float uTime;
 uniform int uLayerKind;
 uniform vec3 uStreakDir;
@@ -725,13 +729,27 @@ varying vec3 vViewPos;
 varying vec3 vRightW;
 varying vec3 vUpW;
 varying vec3 vPlaneOffsetW;
+varying vec3 vCenterW;
+varying vec4 vCluster;
+varying float vThick;
+varying vec4 vForm;
+varying float vSpecies;
 varying float vPuffDepth;
 void main() {
   vMeta = vec3(aSeed, aPuff, aDensity);
+  vCluster = aCluster;
+  vThick = aThick;
+  vForm = aForm;
+  vSpecies = aSpecies;
   vP = uv * 2.0 - 1.0;
   vec4 centerWorld = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  vCenterW = centerWorld.xyz;
   float sx = length(instanceMatrix[0].xyz);
   float sy = length(instanceMatrix[1].xyz);
+  // Slow convective breathing: every lobe swells and settles on its own phase.
+  float breathe = 1.0 + 0.028 * sin(uTime * 0.060 + aSeed * 43.0) + 0.016 * sin(uTime * 0.137 + aPuff * 17.0);
+  sx *= breathe;
+  sy *= breathe;
   vHalfSize = vec2(sx, sy) * 0.5;
 
   // Cylindrical world-up billboard: cloud tops stay lit from above and never pinwheel.
@@ -764,8 +782,12 @@ uniform vec3 uSkyColor;
 uniform vec3 uGroundColor;
 uniform vec3 uHazeColor;
 uniform vec3 uCloudFogColor;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uRenderOrigin;
 uniform vec3 uTint;
 uniform vec3 uStreakDir;
+uniform vec2 uDrift;
 uniform float uSunIntensity;
 uniform float uHemiIntensity;
 uniform float uHazeDensity;
@@ -777,6 +799,9 @@ uniform float uTime;
 uniform float uSeedBase;
 uniform float uDetailScale;
 uniform float uSelfShadow;
+uniform float uClusterShadow;
+uniform float uRelief;
+uniform float uMotion;
 uniform float uDensityExtinction;
 uniform float uSilverLining;
 uniform float uHorizonFusion;
@@ -789,9 +814,15 @@ varying vec3 vViewPos;
 varying vec3 vRightW;
 varying vec3 vUpW;
 varying vec3 vPlaneOffsetW;
+varying vec3 vCenterW;
+varying vec4 vCluster;
+varying float vThick;
+varying vec4 vForm;
+varying float vSpecies;
 varying float vPuffDepth;
 
 ${GLSL_NOISE}
+${GLSL_SKY_RADIANCE}
 
 float envHg(float mu, float g) {
   float g2 = g * g;
@@ -799,113 +830,420 @@ float envHg(float mu, float g) {
   return (1.0 - g2) / (b * sqrt(b));
 }
 
-// Returns (density proxy, rounded-lobe thickness). The visible body is guaranteed to fade to
-// zero before the billboard quad edge; one FBM field plus one finer erosion field carve the
-// billowing silhouette, while cirrus filaments are sampled in wind-aligned world coordinates.
-vec2 cloudVolume(vec2 p, vec2 seedOff, float detailScale, float distanceDetail) {
+// Optical depth through an exponential atmosphere (scale height 8.5 km) along a ray of length
+// dist between two altitudes. Clouds near the horizon sit behind far more air than overhead ones.
+float envAerialTau(float dist, float y0, float y1, float density) {
+  float a0 = max(y0, 0.0);
+  float a1 = max(y1, 0.0);
+  float k = (a1 - a0) / 8500.0;
+  float e0 = exp(-a0 / 8500.0);
+  float e1 = exp(-a1 / 8500.0);
+  float avg = abs(k) > 0.001 ? (e0 - e1) / k : e0;
+  return density * dist * avg;
+}
+
+float envHash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+// Value-only 3D noise (same quintic lattice as envNoiseGrad3) for detail that only needs a value.
+float envNoise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float x00 = mix(envHash13(i), envHash13(i + vec3(1.0, 0.0, 0.0)), f.x);
+  float x10 = mix(envHash13(i + vec3(0.0, 1.0, 0.0)), envHash13(i + vec3(1.0, 1.0, 0.0)), f.x);
+  float x01 = mix(envHash13(i + vec3(0.0, 0.0, 1.0)), envHash13(i + vec3(1.0, 0.0, 1.0)), f.x);
+  float x11 = mix(envHash13(i + vec3(0.0, 1.0, 1.0)), envHash13(i + vec3(1.0, 1.0, 1.0)), f.x);
+  return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+}
+
+// 3D value noise with analytic quintic gradient: (value, d/dx, d/dy, d/dz). True 3D sampling keeps
+// billows isotropic in a wide, flat cumulus cluster (a sheared 2D projection smears into streaks).
+vec4 envNoiseGrad3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  vec3 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+  float n000 = envHash13(i);
+  float n100 = envHash13(i + vec3(1.0, 0.0, 0.0));
+  float n010 = envHash13(i + vec3(0.0, 1.0, 0.0));
+  float n110 = envHash13(i + vec3(1.0, 1.0, 0.0));
+  float n001 = envHash13(i + vec3(0.0, 0.0, 1.0));
+  float n101 = envHash13(i + vec3(1.0, 0.0, 1.0));
+  float n011 = envHash13(i + vec3(0.0, 1.0, 1.0));
+  float n111 = envHash13(i + vec3(1.0, 1.0, 1.0));
+  float x00 = mix(n000, n100, u.x);
+  float x10 = mix(n010, n110, u.x);
+  float x01 = mix(n001, n101, u.x);
+  float x11 = mix(n011, n111, u.x);
+  float y0 = mix(x00, x10, u.y);
+  float y1 = mix(x01, x11, u.y);
+  float val = mix(y0, y1, u.z);
+  float gx = (1.0 - u.y) * (1.0 - u.z) * (n100 - n000) + u.y * (1.0 - u.z) * (n110 - n010)
+    + (1.0 - u.y) * u.z * (n101 - n001) + u.y * u.z * (n111 - n011);
+  float gy = (1.0 - u.z) * (x10 - x00) + u.z * (x11 - x01);
+  float gz = y1 - y0;
+  return vec4(val, gx * du.x, gy * du.y, gz * du.z);
+}
+
+vec2 cloudWindDir() {
+  vec3 w3 = normalize(uStreakDir + vec3(1e-5, 0.0, 0.0));
+  return normalize(w3.xz + vec2(1e-5, 0.0));
+}
+
+// Normalised species-shaped cluster coordinates: x along the layer wind, y in units of the
+// species vertical semi-axis, z across the wind. Towers lean downwind via the shear term and
+// wind banks / cirrus bands are stretched along the wind by vForm.x.
+vec3 cloudClusterCoord(vec3 p) {
+  vec3 rel = p - vCluster.xyz;
+  float radius = max(vCluster.w, 1.0);
+  float thick = max(vThick, 1.0);
+  vec2 wdir = cloudWindDir();
+  vec2 sdir = vec2(wdir.y, -wdir.x);
+  float yN = rel.y / thick;
+  float along = dot(rel.xz, wdir) - vForm.y * yN * radius;
+  float across = dot(rel.xz, sdir);
+  return vec3(along / (radius * max(vForm.x, 0.2)), yN, across / radius);
+}
+
+// Analytic gradient of |clusterCoord|^2 / 2: the outward cluster normal in world space.
+vec3 cloudClusterNormal(vec3 cq) {
+  float radius = max(vCluster.w, 1.0);
+  float thick = max(vThick, 1.0);
+  float stretch = max(vForm.x, 0.2);
+  vec2 wdir = cloudWindDir();
+  vec2 sdir = vec2(wdir.y, -wdir.x);
+  float gAlong = cq.x / (radius * stretch);
+  float gAcross = cq.z / radius;
+  float gUp = cq.y / thick - cq.x * vForm.y / (thick * stretch);
+  return normalize(vec3(wdir.x * gAlong + sdir.x * gAcross, gUp, wdir.y * gAlong + sdir.y * gAcross) + vec3(0.0, 1e-6, 0.0));
+}
+
+// Returns (density proxy, rounded-lobe thickness) plus the shared-field relief gradient (world
+// space) and the crevice term through the out parameters. Every puff of a cloud samples ONE
+// continuous species-shaped field, and its own quad only acts as a soft volume sample: the
+// puffs interlock into a single body instead of showing their own outlines.
+vec2 cloudVolume(vec2 p, float detailScale, float distanceDetail, float footprint, out vec3 relief, out float crevice) {
   float boundary = 1.0 - smoothstep(0.82, 1.0, length(p));
+  relief = vec3(0.0);
+  crevice = 1.0;
   if (boundary <= 0.0) return vec2(0.0);
-  vec2 lp = p * vHalfSize;
+  float t = uTime * uMotion;
+  vec3 wposRaw = vCenterW + vPlaneOffsetW;
+  // The field is anchored to the drifting cloud (layer wind removed), so shapes travel with it.
+  vec3 wpos = wposRaw - vec3(uDrift.x, 0.0, uDrift.y) * uTime;
+  vec3 cq = cloudClusterCoord(wposRaw);
+  float cr = length(cq);
+  float phase = vForm.w;
 
   if (uLayerKind == 2) {
     float along = dot(vPlaneOffsetW, uStreakDir);
-    float across = dot(vPlaneOffsetW, cross(vec3(0.0, 1.0, 0.0), uStreakDir));
-    vec2 qa = vec2(along * 0.00052 - uTime * 0.0024, across * 0.0034) + seedOff * vec2(0.83, 2.10);
+    // A high veil is a thin horizontal sheet: reject the huge empty part of its card before noise.
+    if (abs(cq.y) > 1.85 || dot(cq.xz, cq.xz) > 2.4) return vec2(0.0);
+    // Cirrus: wind-sheared veils sampled in world space, so overlapping veils share one set of
+    // fibres. Long streaks along the wind, hair-thin fibres across it.
+    float wAlong = dot(wpos, uStreakDir);
+    float wAcross = dot(wpos, vec3(uStreakDir.z, 0.0, -uStreakDir.x));
+    // Species: 0 fibratus (long parallel fibres), 1 uncinus (warped hooks + fall streaks),
+    // 2 spissatus (denser, shorter fibrous patch).
+    float isUncinus = 1.0 - step(0.5, abs(vSpecies - 1.0));
+    float isSpissatus = step(1.5, vSpecies);
+    float kAlong = mix(1.0, 0.66, isSpissatus);
+    float hook = isUncinus * (sin(wAlong * 0.00042 + phase * 6.283) * 1500.0 + sin(wAlong * 0.00105 + 2.1 + phase * 3.1) * 520.0);
+    float wa = wAcross + hook + (phase - 0.5) * 1800.0;
+    // Height enters the fibre field and the vertical profile, so the veil is not a flat extruded
+    // slab: fibres wander through the layer thickness and edges break into wisps instead of
+    // ruler-straight horizontal lines when the sheet is seen edge-on from near its altitude.
+    float wy = wpos.y + (phase - 0.5) * 380.0;
+    float radial = sqrt(dot(cq.xz, cq.xz));
+    vec2 qa = vec2(wAlong * 0.00044 * kAlong - t * 0.0028, wa * 0.0030 + wy * 0.0042);
     float f = envFbm3(qa);
-    vec2 qb = vec2(along * 0.00115 - uTime * 0.0042, across * 0.0085) + seedOff * 1.70;
+    float swath = 1.0 - smoothstep(0.30, 1.00, radial + (f - 0.5) * 0.55);
+    float vNoise = envNoise2(vec2(wAlong * 0.00110 + wy * 0.0045, wa * 0.0060));
+    float vProf = 1.0 - smoothstep(0.25, 1.25, abs(cq.y) + (f - 0.5) * 0.35 + (vNoise - 0.5) * 0.55);
+    float env = swath * vProf;
+    if (env <= 0.0) return vec2(0.0);
+    vec2 qb = vec2(wAlong * 0.00110 * kAlong - t * 0.0050, wa * 0.0098 + wy * 0.0130);
     float fib = envNoise2(qb);
-    float er = length(vec2(p.x * 0.93, p.y * 1.18));
-    float envelope = 1.0 - smoothstep(0.22, 0.94, er + (f - 0.5) * 0.90);
-    float streaks = smoothstep(0.28, 0.68, f * 0.62 + fib * 0.46);
-    float churn = 0.58 + 0.42 * smoothstep(0.34, 0.82, fib);
-    float dens = envelope * boundary * streaks * churn * 1.28;
-    return vec2(clamp(dens, 0.0, 1.2), boundary * envelope * (0.55 + 0.45 * streaks));
+    float fineFade = (1.0 - smoothstep(0.30, 1.30, footprint * 0.0320)) * detailScale;
+    vec2 qc = vec2(wAlong * 0.00330 * kAlong - t * 0.0088, wa * 0.0320 + wy * 0.0400);
+    float fine = mix(0.5, envNoise2(qc), fineFade);
+    float fibreContrast = mix(1.0, 0.42, isSpissatus);
+    float streaks = smoothstep(0.27, 0.66, f * 0.52 + fib * 0.42 + fine * 0.24);
+    streaks = mix(0.35 + 0.65 * f, streaks, fibreContrast);
+    float churn = 0.52 + 0.48 * smoothstep(0.30, 0.82, fib * 0.68 + fine * 0.32);
+    float hookCrest = mix(1.0, 0.55 + 0.75 * smoothstep(0.35, 0.80, f), isUncinus);
+    float densK = mix(1.12, 1.42, isSpissatus);
+    float dens = env * boundary * (0.30 + 0.70 * streaks) * churn * hookCrest * densK;
+    return vec2(clamp(dens, 0.0, 1.25), env * boundary * (0.42 + 0.58 * streaks));
   }
 
-  // Cumulus/altocumulus: rounded billows rising from a shared, soft condensation base.
-  float yShift = uLayerKind == 0 ? 0.06 : 0.02;
-  float yStretch = uLayerKind == 0 ? 1.05 : 1.20;
-  vec2 sp = vec2(p.x * 1.02, (p.y + yShift) * yStretch);
-  float r = length(sp);
-  vec2 q = lp * (uLayerKind == 0 ? vec2(0.00210, 0.00250) : vec2(0.00170, 0.00230)) + seedOff + vec2(uTime * 0.0017, -uTime * 0.0009);
-  float f = envFbm3(q);
-  vec2 qd = lp * (uLayerKind == 0 ? vec2(0.0090, 0.0110) : vec2(0.0070, 0.0090)) + seedOff * 2.60 - vec2(uTime * 0.0040, 0.0);
-  float df = envNoise2(qd);
-  float erosion = (f - 0.5) * (uLayerKind == 0 ? 0.84 : 1.02) + (df - 0.5) * 0.34 * detailScale * distanceDetail;
-  float rad = r + erosion;
-  float body = 1.0 - smoothstep(uLayerKind == 0 ? 0.32 : 0.38, 0.94, rad);
-  float billow = smoothstep(0.22, 0.80, f * 0.72 + df * 0.34);
-  float dens = body * boundary * (0.56 + 0.44 * billow);
-  if (uLayerKind == 1) {
-    float holes = smoothstep(0.24, 0.62, f * 0.55 + df * 0.62);
-    dens *= mix(0.42, 1.0, holes) * 0.94;
+  // Cumulus / altocumulus: one lumpy body per cluster, shaped by its species envelope.
+  float isLow = uLayerKind == 0 ? 1.0 : 0.0;
+  // Flat condensation base: the cloud body does not exist below the species base cut.
+  if (cq.y < vForm.z - 0.40 || cr > 2.6) return vec2(0.0);
+
+  // Broad round puff lobe: cards merge into one body instead of showing their own discs.
+  float yShift = 0.02 + 0.03 * isLow;
+  float splat = 1.0 - smoothstep(0.42, 1.0, length(vec2(p.x, p.y + yShift)));
+  if (splat <= 0.0) return vec2(0.0);
+
+  // Shared TRUE-3D shape field anchored to the drifting cloud: isotropic billows (no sheared 2D
+  // projection, so a wide flat cloud never smears into vertical curtains or diagonal streaks).
+  vec3 phaseOff = vec3(phase * 137.0, phase * 71.0 + 19.0, phase * 193.0 + 47.0);
+  vec3 macroFreq = mix(vec3(0.00180, 0.00230, 0.00180), vec3(0.00215, 0.00255, 0.00215), isLow);
+  vec3 wq = wpos * macroFreq + phaseOff + vec3(t * 0.0030, -t * 0.0045, -t * 0.0085);
+  vec4 g1 = envNoiseGrad3(wq);
+  vec4 g2 = envNoiseGrad3(wq * 2.13 + vec3(17.1, -9.2, 5.7));
+  float f = g1.x * 0.66 + g2.x * 0.34;
+  vec3 fGrad = (g1.yzw * 0.66 + g2.yzw * (0.34 * 2.13)) * macroFreq;
+
+  // Smooth lenticularis: smooth almond shell, so erosion is heavily toned down.
+  float lensSpec = (uLayerKind == 1 && vSpecies > 1.5) ? 1.0 : 0.0;
+  float erosionAmp = mix(1.0, 0.34, lensSpec);
+
+  // Fine erosion octave, band-limited by the pixel footprint, plus a close-range octave.
+  vec3 detailFreq = vec3(mix(0.0080, 0.0100, isLow), mix(0.0100, 0.0120, isLow), mix(0.0080, 0.0100, isLow));
+  float detailFade = detailScale * distanceDetail * (1.0 - smoothstep(0.30, 1.20, footprint * detailFreq.y));
+  float df = mix(0.5, envNoise3(wpos * detailFreq + phaseOff * 3.1 + vec3(-t * 0.0040, -t * 0.0120, -t * 0.0210)), detailFade);
+  float nearDetailFade = detailFade * (1.0 - smoothstep(1400.0, 5600.0, vPuffDepth));
+  if (nearDetailFade > 0.02) {
+    float df2 = envNoise3(wpos * detailFreq * 3.9 + phaseOff * 7.7 + vec3(-t * 0.0110, -t * 0.0240, -t * 0.0480));
+    df = mix(df, df * 0.60 + df2 * 0.40, nearDetailFade * (1.0 - 0.8 * lensSpec));
   }
-  dens *= mix(0.84, 1.0, smoothstep(-0.92, -0.22, p.y));
-  float dome = sqrt(clamp(1.0 - r * r, 0.0, 1.0));
-  return vec2(clamp(dens * 1.38, 0.0, 1.3), dome * boundary * (0.70 + 0.30 * billow));
+
+  // Billow cells: rounded 3D lobes, only close to the camera and where pixels can resolve them.
+  // Their analytic gradient also perturbs the shading normal, so lumps catch sunlight and the
+  // crevices between them read as real cauliflower structure instead of flat texture.
+  vec3 cellFreq = vec3(0.0030, 0.0040, 0.0030);
+  // Altocumulus sits 5.5 km up and is usually seen from 10-35 km away, so its billows must stay
+  // resolved farther out than the low cumulus layer or it flattens into smooth plates.
+  float cellFar0 = uLayerKind == 1 ? 14000.0 : 8000.0;
+  float cellFar1 = uLayerKind == 1 ? 36000.0 : 20000.0;
+  float cellFade = detailScale
+    * (1.0 - smoothstep(cellFar0, cellFar1, vPuffDepth))
+    * (1.0 - smoothstep(0.30, 1.20, footprint * cellFreq.y * 1.6));
+  float billow = 0.5;
+  vec3 billowGrad = vec3(0.0);
+  if (cellFade > 0.02) {
+    vec3 wqw = wpos * cellFreq + phaseOff * 0.7 + vec3(t * 0.0018, -t * 0.0012, -t * 0.0065);
+    vec4 q1 = envNoiseGrad3(wqw);
+    float r1 = 1.0 - abs(2.0 * q1.x - 1.0);
+    float r2 = r1;
+    vec3 gw = q1.yzw * 0.60;
+    // The second octave fades in smoothly over cellFade 0.25..0.45: below 0.25 its weight is zero,
+    // so skipping the gradient there saves ALU far away without leaving a distance ring / seam in
+    // the cloud layer (a hard threshold made puffs on either side of ~15.5 km shade differently).
+    if (cellFade > 0.25) {
+      vec4 q2 = envNoiseGrad3(wqw * 2.35 + vec3(11.3, 5.1, -7.7));
+      float w2 = smoothstep(0.25, 0.45, cellFade);
+      r2 = mix(r1, 1.0 - abs(2.0 * q2.x - 1.0), w2);
+      gw += q2.yzw * (0.94 * w2);
+    }
+    billow = mix(0.5, r1 * 0.60 + r2 * 0.40, cellFade);
+    billow = billow * billow * (3.0 - 2.0 * billow);
+    gw *= cellFreq;
+    // Very close to the camera a third octave breaks the lobes into florets.
+    float fineCellFade = cellFade * (1.0 - smoothstep(1800.0, 9000.0, vPuffDepth))
+      * (1.0 - smoothstep(0.30, 1.20, footprint * cellFreq.y * 5.0));
+    if (fineCellFade > 0.02) {
+      vec4 q3 = envNoiseGrad3(wqw * 5.2 + vec3(-3.1, 8.4, 27.9));
+      float r3 = 1.0 - abs(2.0 * q3.x - 1.0);
+      billow = mix(billow, billow * 0.70 + r3 * 0.30, fineCellFade);
+      gw = mix(gw, gw * 0.70 + q3.yzw * (5.2 * cellFreq) * 0.30, fineCellFade);
+    }
+    billowGrad = gw * cellFade;
+  }
+
+  // The cloud outline is the species envelope carved by the shared 3D field. Detail erosion bites
+  // harder near the envelope rim so silhouettes break into ragged lobes while dense cores stay
+  // smooth; close to the camera the rim is also crisper (nearSharp) than at long range.
+  float edgeGain = mix(0.85, 1.15, smoothstep(0.30, 0.92, cr));
+  float macroAmp = (0.62 + 0.20 * (1.0 - isLow)) * erosionAmp;
+  float erosion = (f - 0.5) * macroAmp
+    + (df - 0.5) * 0.26 * edgeGain * mix(1.0, 0.38, lensSpec)
+    + (billow - 0.5) * 0.20 * edgeGain * mix(1.0, 0.30, lensSpec);
+  float nearSharp = 1.0 - smoothstep(2200.0, 14000.0, vPuffDepth);
+  // Vertical domain warp: the whole envelope (top, base and rim) rolls up and down with the shared
+  // field instead of being a smooth ellipsoid slice. Without it a wide, flat bank seen at a shallow
+  // angle collapses its rim into a ruler-straight horizontal dividing line across the cloud layer.
+  float yWarp = ((f - 0.5) * 0.50 + (billow - 0.5) * 0.30) * (1.0 - 0.70 * lensSpec);
+  float crW = length(vec3(cq.x, cq.y + yWarp, cq.z));
+  // Altocumulus keeps a softer, fuzzier rim than cumulus so mid-level patches do not read as
+  // smooth-cut plates or wafers from below.
+  float midSoft = uLayerKind == 1 ? 1.0 : 0.0;
+  float envIn = 0.59 - 0.12 * nearSharp - 0.10 * midSoft;
+  float envOut = 1.00 - 0.16 * nearSharp + 0.05 * midSoft;
+  float env = 1.0 - smoothstep(envIn, envOut, crW + erosion);
+  // Contrast the envelope so faint outer islands vanish instead of floating as detached specks,
+  // while the dense body stays solid.
+  env = env * env * (3.0 - 2.0 * env);
+  if (env <= 0.0) return vec2(0.0);
+  float lump = smoothstep(0.20, 0.82, f * 0.56 + df * 0.30 + billow * 0.24);
+  float baseMask = smoothstep(vForm.z - 0.10, vForm.z + 0.35, cq.y + yWarp * 0.35 + (f - 0.5) * 0.10);
+  float dens = splat * env * boundary * baseMask * (0.55 + 0.45 * lump);
+  if (uLayerKind == 1) {
+    // Ragged altocumulus patchwork: split the cluster into sub-clumps with real gaps and punch
+    // fine holes through the patch edges instead of shading one continuous wafer.
+    float clump = envNoise3(wpos * vec3(0.00105, 0.00150, 0.00105) + phaseOff * 1.9 + vec3(t * 0.0012, -t * 0.0006, -t * 0.0030));
+    float gaps = smoothstep(0.34, 0.50, clump + (f - 0.5) * 0.12);
+    float holes = smoothstep(0.24, 0.62, f * 0.55 + df * 0.45 + (billow - 0.5) * 0.35);
+    dens *= mix(mix(0.06, 1.0, gaps) * mix(0.20, 1.0, holes), mix(0.80, 1.0, holes), lensSpec) * mix(0.94, 1.0, lensSpec);
+  } else {
+    // Cumulus bases thin out into ragged scud just above the condensation level.
+    dens *= mix(0.80, 1.0, smoothstep(vForm.z, vForm.z + 0.45, cq.y));
+  }
+  float dome = sqrt(clamp(1.0 - cr * cr, 0.0, 1.0));
+  // True 3D gradient of the shared field lights the lobes; main() projects it on the normal.
+  float refLen = sqrt(vHalfSize.x * vHalfSize.y);
+  relief = fGrad * (refLen * macroAmp * distanceDetail) + billowGrad * (refLen * 0.10 * distanceDetail);
+  // Crevices between billow cells are darker and thinner than the lobes themselves.
+  crevice = mix(1.0, 0.80 + 0.20 * billow, cellFade);
+  return vec2(clamp(dens * 1.42, 0.0, 1.3), dome * boundary * (0.70 + 0.30 * lump));
 }
 
 void main() {
   vec2 p = vP;
-  vec2 seedOff = vec2(vMeta.x * 53.17 + uSeedBase, vMeta.x * 19.31 - uSeedBase * 0.61 + vMeta.y * 7.3);
+  vec2 lp = p * vHalfSize;
+  // Screen-space footprint in metres, taken before any discard or branch.
+  float footprint = max(length(dFdx(lp)), length(dFdy(lp)));
   // Fine erosion fades with distance so far cumulus keep soft silhouettes instead of crunchy edges.
-  float distanceDetail = mix(1.0, 0.38, smoothstep(8000.0, 32000.0, vPuffDepth));
-  vec2 vol = cloudVolume(p, seedOff, uDetailScale, distanceDetail);
+  float distanceDetail = uLayerKind == 1
+    ? mix(1.0, 0.55, smoothstep(8000.0, 36000.0, vPuffDepth))
+    : mix(1.0, 0.36, smoothstep(6000.0, 28000.0, vPuffDepth));
+  vec3 relief = vec3(0.0);
+  float crevice = 1.0;
+  vec2 vol = cloudVolume(p, uDetailScale, distanceDetail, footprint, relief, crevice);
   float d0 = vol.x;
   float thick = vol.y;
   if (d0 < 0.002) discard;
 
   float nearFade = smoothstep(uNearFadeM * 0.28, max(uNearFadeM, 10.0), vPuffDepth);
   float farFade = 1.0 - smoothstep(uMaxDist * 0.72, uMaxDist, vPuffDepth);
-  float densityMul = clamp(vMeta.z, 0.35, 1.3);
-  float alpha = (1.0 - exp(-d0 * uDensityExtinction)) * uOpacity * densityMul * nearFade * farFade;
+  // Per-instance density only nudges the optical thickness, so no puff reads as a separate sheet.
+  float densityMul = mix(0.86, 1.10, clamp(vMeta.z, 0.0, 1.0));
+  float alpha = (1.0 - exp(-d0 * uDensityExtinction * densityMul)) * uOpacity * nearFade * farFade;
+  // Distant cirrus veils melt into the sky instead of reading as flat white discs near the horizon.
+  if (uLayerKind == 2) alpha *= mix(1.0, 0.40, smoothstep(24000.0, 62000.0, vPuffDepth));
+  // Cards that nearly envelop the camera (flying inside a cluster / at the layer's altitude) fade
+  // out smoothly instead of smearing giant blurry billboards across the screen.
+  alpha *= smoothstep(0.35, 0.95, vPuffDepth / max(max(vHalfSize.x, vHalfSize.y), 1.0));
   if (alpha < 0.003) discard;
 
-  vec3 N = normalize(vNormalW);
+  // Cluster geometry shared by every puff: one continuous species-shaped normal field.
+  vec3 wposRaw = vCenterW + vPlaneOffsetW;
+  vec3 cq = cloudClusterCoord(wposRaw);
+  vec3 Nc = cloudClusterNormal(cq);
+  vec3 reliefT = relief - Nc * dot(relief, Nc);
+  vec3 N = normalize(mix(normalize(vNormalW), Nc, 0.82) - reliefT * uRelief);
   vec3 viewDir = normalize((vec4(normalize(vViewPos), 0.0) * viewMatrix).xyz);
   vec3 toCamW = -viewDir;
+  // Edge-on thin cirrus veils: a flat ice sheet seen nearly tangent to the view ray would collapse
+  // into a ruler-straight bright bar across the sky; melt it into the atmospheric haze instead.
+  if (uLayerKind == 2) alpha *= mix(0.10, 1.0, smoothstep(0.030, 0.150, abs(viewDir.y)));
+  float ndl = dot(N, uSunDir);
+  float wrap = clamp((ndl + 0.35) * 0.74, 0.0, 1.0);
+  wrap = wrap * wrap * (3.0 - 2.0 * wrap);
 
-  // Analytic optical chord through the pseudo-lobe toward the sun: top/front pieces are warm
-  // and bright, thick cores and back-lit bases fall into cool blue-grey shadow.
+  // Analytic optical chord through the pseudo-lobe toward the sun (keeps small-scale relief).
   vec3 Lloc = normalize(vec3(dot(uSunDir, vRightW), dot(uSunDir, vUpW), dot(uSunDir, toCamW)) + vec3(0.0, 0.0, 1e-4));
   float flatScale = uLayerKind == 2 ? 0.34 : 0.92;
   vec3 P = vec3(p.x * flatScale, p.y * flatScale, clamp(thick, 0.0, 1.0) * flatScale);
   float pl2 = min(dot(P, P), 0.96);
   float plDot = dot(P, Lloc);
   float chord = max(0.0, -plDot + sqrt(max(0.0, plDot * plDot + 1.0 - pl2)));
+  // Chord from this fragment toward the sun through the whole species envelope: the sunlit flank
+  // exits almost immediately, the far side and the base look through the entire body.
+  float clR = max(vCluster.w, 1.0);
+  float clT = max(vThick, 1.0);
+  float clS = max(vForm.x, 0.2);
+  vec2 windDir = cloudWindDir();
+  vec2 sideDir = vec2(windDir.y, -windDir.x);
+  vec3 sd = vec3(
+    dot(uSunDir.xz, windDir) / (clR * clS) - vForm.y * uSunDir.y / (clT * clS),
+    uSunDir.y / clT,
+    dot(uSunDir.xz, sideDir) / clR
+  );
+  vec3 cs = cq;
+  float sdd = max(dot(sd, sd), 1e-12);
+  float spd = dot(cs, sd);
+  float sdisc = spd * spd - sdd * (dot(cs, cs) - 1.0);
+  float clusterChord = sdisc > 0.0 ? max(0.0, (-spd + sqrt(sdisc)) / sdd) / clR : 0.0;
   float shadowScale = uLayerKind == 2 ? 0.18 : (uLayerKind == 1 ? 0.82 : 1.0);
-  float optical = chord * (0.75 + 1.45 * clamp(d0, 0.0, 1.3)) * uSelfShadow * shadowScale * 2.00;
-  float sunTrans = exp(-optical);
+  float densTerm = 0.75 + 1.45 * clamp(d0, 0.0, 1.3);
+  // Thick billow cores carry more water path than thin fringes, deepening sun shadows inside the body.
+  float bodyShadow = mix(0.82, 1.18, clamp(thick, 0.0, 1.0));
+  float optical = (chord * 0.55 + clusterChord * 1.10 * uClusterShadow) * densTerm * uSelfShadow * shadowScale * 1.95 * bodyShadow;
+  // Sun-facing slopes see a short path through the body; slopes turned away light through all of it.
+  float opticalW = optical * mix(1.30, 0.74, wrap);
+  // Two-octave multiple scattering: cores go grey instead of black, thin edges keep glowing.
+  float sunTrans = exp(-opticalW) * 0.66 + exp(-opticalW * 0.24) * 0.34;
+  // Flat, darker condensation base: little sky light reaches it and the towers above block the sun.
+  float baseShade = 1.0;
+  if (uLayerKind == 0) baseShade = mix(0.42, 1.0, smoothstep(vForm.z, vForm.z + 0.90, cq.y));
+  else if (uLayerKind == 1) baseShade = mix(0.68, 1.0, smoothstep(vForm.z, vForm.z + 0.90, cq.y));
+  // Direct sunlight only exists while the sun is above the horizon; below it the sky dome is the
+  // only light source, so relief / occlusion terms must not keep carving a sunlit shape.
+  float sunUp = smoothstep(-0.04, 0.05, uSunDir.y);
+  // Dawn/dusk underlighting: a sun just below (or grazing) the horizon still lights cloud bases
+  // and flanks through a long warm path, so twilight clouds glow from below instead of going flat.
+  float twilight = smoothstep(-0.10, 0.02, uSunDir.y) * (1.0 - smoothstep(0.04, 0.22, uSunDir.y));
 
-  float vertical = clamp(0.50 + 0.42 * p.y + 0.20 * thick + 0.18 * N.y, 0.0, 1.0);
+  float vertical = clamp(0.50 + 0.42 * cq.y + 0.20 * thick + 0.18 * N.y, 0.0, 1.0);
   float coreOcc = smoothstep(0.18, 0.95, d0);
-  vec3 skyAmb = uSkyColor * 1.12 + uHazeColor * 0.14;
+  // Twilight: the bright horizon band becomes the dominant sky light for the cloud body.
+  vec3 skyAmb = uSkyColor * 1.12 + uHazeColor * (0.14 + 0.34 * (1.0 - sunUp));
   vec3 bounceAmb = (uGroundColor * 1.15 + uSunColor * (uSunIntensity * 0.028)) * 0.85;
-  vec3 ambientCol = mix(bounceAmb, skyAmb, vertical) * (0.34 + 0.52 * uHemiIntensity);
-  ambientCol *= mix(1.0, uLayerKind == 2 ? 0.80 : 0.40, coreOcc) * mix(0.80, 1.08, vertical);
+  vec3 ambientCol = mix(bounceAmb, skyAmb, vertical) * (0.26 + 0.46 * uHemiIntensity);
+  // Core occlusion of the sky light is a daytime effect (a thick core hides the sky behind it);
+  // with the sun down the whole dome lights the cloud evenly, so keep the body from blotching.
+  ambientCol *= mix(1.0, uLayerKind == 2 ? 0.80 : 0.38, coreOcc * mix(0.30, 1.0, sunUp)) * mix(0.62, 1.08, vertical);
+  ambientCol *= baseShade;
+  ambientCol *= mix(1.0, crevice, 0.70);
 
-  float ndl = dot(N, uSunDir);
-  float wrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
   float mu = dot(viewDir, uSunDir);
   float phase = mix(envHg(mu, 0.60), envHg(mu, -0.22), 0.24);
-  float bodyPhase = 0.50 + 0.14 * min(phase, 3.6);
-  float direct = sunTrans * bodyPhase * (0.56 + 0.44 * wrap);
-  direct += 0.045 * (0.40 + 0.60 * wrap) * (1.0 - 0.40 * coreOcc);
-  ambientCol *= vec3(0.92, 0.97, 1.07);
-  vec3 col = uTint * (ambientCol + uSunColor * (uSunIntensity * 1.00 * direct));
+  float bodyPhase = 0.64 + 0.16 * min(phase, 3.6);
+  float direct = sunTrans * bodyPhase * (0.14 + 0.86 * wrap * wrap) * baseShade * crevice * sunUp;
+  // Powder: away from the sun, the thin fringes of a dense lobe read darker than its body.
+  float powder = 1.0 - exp(-d0 * 5.0);
+  direct *= mix(1.0, 0.58 + 0.42 * powder, 0.50 * (1.0 - clamp(mu, 0.0, 1.0)) * (uLayerKind == 2 ? 0.0 : 1.0));
+  direct += 0.02 * (0.35 + 0.65 * wrap) * (1.0 - 0.40 * coreOcc);
+  ambientCol *= vec3(0.88, 0.97, 1.10);
+  vec3 col = uTint * (ambientCol + uSunColor * (uSunIntensity * 1.15 * direct));
+  if (twilight > 0.001) {
+    vec3 lowDir = normalize(vec3(uSunDir.x, min(uSunDir.y, 0.0) - 0.20, uSunDir.z));
+    float wrapLow = clamp((dot(N, lowDir) + 0.30) * 0.72, 0.0, 1.0);
+    wrapLow = wrapLow * wrapLow * (3.0 - 2.0 * wrapLow);
+    float lowTrans = exp(-optical * 0.85) * 0.55 + exp(-optical * 0.22) * 0.45;
+    float lowDirect = lowTrans * (0.30 + 0.70 * wrapLow * wrapLow) * (0.55 + 0.45 * smoothstep(vForm.z, vForm.z + 0.90, cq.y));
+    col += uTint * uSunColor * (twilight * (0.45 + 0.55 * uSunIntensity) * 1.6 * lowDirect);
+  }
 
   // Silver lining: only thin cloud seen toward the sun catches the forward-scatter peak.
   float thinEdge = 1.0 - smoothstep(0.05, 0.38, d0);
   float forwardPeak = envPow7(max(mu, 0.0));
-  col += uSunColor * (uSunIntensity * thinEdge * forwardPeak * uSilverLining * 0.55);
+  col += uSunColor * (uSunIntensity * thinEdge * forwardPeak * uSilverLining * 0.55 * (0.25 + 0.75 * sunUp));
   float rim = pow(clamp(1.0 - abs(dot(N, toCamW)), 0.0, 1.0), 3.0);
   col += skyAmb * rim * 0.18 * (uLayerKind == 2 ? 0.5 : 1.0);
 
-  // Aerial perspective and horizon fusion.
-  float dens = uHazeDensity * (uLayerKind == 2 ? 0.80 : 0.90) + uInCloud * 0.011;
-  float fogF = 1.0 - exp(-max(vPuffDepth - 1200.0, 0.0) * dens);
+  // Aerial perspective through an exponential atmosphere. The in-scattered colour is the sky
+  // radiance behind the cloud, so distant decks dissolve into the exact sky colour at that
+  // bearing instead of a flat haze tint, and the horizon transition needs no special case.
+  float camY = max(cameraPosition.y, 0.0);
+  float worldY = vCenterW.y + uRenderOrigin.y;
+  float layerHaze = uLayerKind == 2 ? 0.80 : 0.90;
+  float tau = envAerialTau(max(vPuffDepth - 1200.0, 0.0), camY, worldY, uHazeDensity * layerHaze);
+  float fogF = 1.0 - exp(-tau - uInCloud * 0.011 * vPuffDepth);
+  vec3 skyBehind = envSkyBaseRadiance(
+    viewDir, uSunDir, uZenith, uHorizon, uHazeColor, uSunColor,
+    0.22 + 0.78 * clamp(uSunIntensity / 3.0, 0.0, 1.0)
+  );
+  vec3 fogCol = mix(skyBehind, uCloudFogColor, clamp(uInCloud, 0.0, 1.0));
   float horizonBand = exp(-abs(viewDir.y) * 24.0) * smoothstep(10000.0, 46000.0, vPuffDepth);
-  vec3 fogCol = mix(uHazeColor, uCloudFogColor, clamp(uInCloud, 0.0, 1.0));
   col = mix(col, fogCol, clamp(max(fogF, horizonBand * uHorizonFusion), 0.0, 1.0));
 
   gl_FragColor = vec4(col, alpha);

@@ -29,13 +29,13 @@ const quality = (params.get('quality') ?? 'high') as QualityTier;
 const tierSpec = QUALITY_TIER_SPECS[quality] ?? QUALITY_TIER_SPECS.high;
 const still = flag('still', true);
 const timeScale = num('timescale', 1);
-const showProxy = flag('proxy', true);
+const showProxy = flag('proxy', scenario !== 'cloudfar' && scenario !== 'cloudnear');
 const cameraMode = params.get('cam') ?? (scenario === 'ground' ? 'fixed' : scenario === 'high' ? 'chase' : 'chase');
 
 // ---- scenario defaults -------------------------------------------------------------
 interface Scenario {
   altitude: number; speed: number; sun: number; fov: number;
-  camOffset: [number, number, number]; lookAhead: number;
+  camOffset: [number, number, number]; lookAhead: number; lookDy?: number;
   fixedCam?: [number, number, number];
   startX: number; startZ: number; t0: number;
   fogTurbulence: number; airflow: boolean; clouds: boolean; shadows: boolean;
@@ -48,6 +48,11 @@ const scenarios: Record<string, Scenario> = {
   cirrus: { altitude: 9900, speed: 260, sun: 14, fov: 52, camOffset: [0, 30, 130], lookAhead: 500, startX: 0, startZ: 8000, t0: 30, fogTurbulence: 0.2, airflow: true, clouds: true, shadows: true },
   infloud: { altitude: 2300, speed: 200, sun: 30, fov: 60, camOffset: [0, 8, 40], lookAhead: 60, startX: 0, startZ: 0, t0: 10, fogTurbulence: 0.4, airflow: true, clouds: true, shadows: true },
   clear: { altitude: 6000, speed: 250, sun: 48, fov: 50, camOffset: [40, 14, 80], lookAhead: 100, startX: 20000, startZ: 30000, t0: 8, fogTurbulence: 0.1, airflow: true, clouds: true, shadows: true },
+  // Cloud review scenes (airflow off, slow flight so the field stays in frame).
+  // cloudfar: cruise below the cumulus base looking at the whole layered field + horizon.
+  cloudfar: { altitude: 1500, speed: 90, sun: 20, fov: 52, camOffset: [0, 6, 40], lookAhead: 300, lookDy: 70, startX: 0, startZ: 2500, t0: 12, fogTurbulence: 0.2, airflow: false, clouds: true, shadows: true },
+  // cloudnear: parked just under / beside one cumulus cluster, looking up into its lobes.
+  cloudnear: { altitude: 2050, speed: 60, sun: 32, fov: 58, camOffset: [0, -30, 90], lookAhead: 260, lookDy: 130, startX: 0, startZ: 0, t0: 20, fogTurbulence: 0.2, airflow: false, clouds: true, shadows: true },
 };
 const base = scenarios[scenario] ?? scenarios.chase;
 const altitude = num('alt', base.altitude);
@@ -61,6 +66,7 @@ const shadowsOn = flag('cloudshadows', base.shadows);
 let startX = num('x', base.startX);
 let startZ = num('z', base.startZ);
 const t0 = num('t0', base.t0);
+const lookDy = num('lookdy', base.lookDy ?? 0);
 const camOffset = new THREE.Vector3(
   num('ox', base.camOffset[0]), num('oy', base.camOffset[1]), num('oz', base.camOffset[2]),
 );
@@ -69,13 +75,14 @@ const fixedCam = base.fixedCam
   : new THREE.Vector3(num('camx', 200), num('camy', 100), num('camz', 900));
 
 // For the in-cloud scenario, start the aircraft inside a deterministic low cloud cluster.
-if (scenario === 'infloud' || scenario === 'incloud') {
+// For cloudnear, park a few kilometres south of one so the camera looks straight at its tower.
+if (scenario === 'infloud' || scenario === 'incloud' || scenario === 'cloudnear') {
   for (let iz = -8; iz <= 8; iz += 1) {
     for (let ix = -8; ix <= 8; ix += 1) {
       const c = cloudClusterAt(0, ix, iz, DEFAULT_SEED);
       if (c) {
         startX = c.x;
-        startZ = c.z + 40;
+        startZ = scenario === 'cloudnear' ? c.z + c.radiusM * 1.35 + 900 : c.z + 40;
         break;
       }
     }
@@ -207,7 +214,7 @@ function step(dt: number): void {
     lookTarget.set(ac.x, ac.y, ac.z);
   } else {
     camWorld.set(ac.x + camOffset.x, ac.y + camOffset.y, ac.z + camOffset.z);
-    lookTarget.set(ac.x, ac.y + num('lookdy', 0), ac.z - base.lookAhead);
+    lookTarget.set(ac.x, ac.y + lookDy, ac.z - base.lookAhead);
   }
   camera.position.set(camWorld.x - origin.x, camWorld.y - origin.y, camWorld.z - origin.z);
   camera.lookAt(lookTarget.x - origin.x, lookTarget.y - origin.y, lookTarget.z - origin.z);

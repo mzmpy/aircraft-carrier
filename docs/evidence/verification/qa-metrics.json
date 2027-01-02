@@ -37,35 +37,35 @@
     "high": {
       "aircraftTriangles": 118318,
       "aircraftDraws": 71,
-      "envTriangles": 143276,
+      "envTriangles": 144820,
       "envDraws": 10,
       "airflowStreaks": 1600,
       "cloudLayers": 3,
-      "cloudBillboards": 1638
+      "cloudBillboards": 2410
     },
     "medium": {
       "aircraftTriangles": 50524,
       "aircraftDraws": 67,
-      "envTriangles": 88776,
+      "envTriangles": 89574,
       "envDraws": 10,
       "airflowStreaks": 900,
       "cloudLayers": 3,
-      "cloudBillboards": 780
+      "cloudBillboards": 1179
     },
     "low": {
       "aircraftTriangles": 17112,
       "aircraftDraws": 42,
-      "envTriangles": 44864,
+      "envTriangles": 45152,
       "envDraws": 9,
       "airflowStreaks": 400,
       "cloudLayers": 2,
-      "cloudBillboards": 224
+      "cloudBillboards": 368
     }
   },
   "simStepBenchmark": {
     "warmupSteps": 1000,
     "measuredSteps": 5000,
-    "averageMsPerStep": 0.09698661999999968
+    "averageMsPerStep": 0.021476279999999678
   },
   "note": "Node-only numeric measurements; browser GPU FPS, draw calls and pixel layout remain UNVERIFIED in this sandbox."
 }

@@ -109,9 +109,11 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 ### 6.1 三层云团（离散椭球簇 + 抖动网格）
 | 层 | 形态 | 中心高度 | 半厚 | 网格 | 覆盖率 | 半径 | 漂移 (x,z) m/s | 核心强度 | 云影权重 | 每簇 puff | billboard 不透明度 | 可视半径 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| low | 积云/层云 | 2300 m | 1050 m | 9 km | 0.50 | 2.2–4.2 km | (+7, −3) | 0.90 | 0.85 | 14 | 0.92 | 52 km |
-| mid | 高积云片 | 5500 m | 720 m | 14 km | 0.42 | 4.2–7.8 km | (+11, −5) | 0.74 | 0.45 | 9 | 0.72 | 72 km |
-| high | 卷云带 | 10000 m | 440 m | 26 km | 0.42 | 7–13 km | (+16, −8) | 0.62 | 0.14 | 5 | 0.50 | 98 km |
+| low | 积云/层云 | 2300 m | 1050 m | 9 km | 0.50 | 2.2–4.2 km | (+7, −3) | 0.90 | 0.85 | 18 | 0.92 | 52 km |
+| mid | 高积云片 | 5500 m | 720 m | 14 km | 0.42 | 4.2–7.8 km | (+11, −5) | 0.74 | 0.45 | 10 | 0.72 | 72 km |
+| high | 卷云带 | 10000 m | 440 m | 26 km | 0.42 | 7–13 km | (+16, −8) | 0.62 | 0.14 | 6 | 0.50 | 98 km |
+
+> 2027-01-01 起每簇的**云种**（低层 humilis/mediocris/congestus/stratiformis，中层 stratiformis/floccus/lenticularis，高层 fibratus/uncinus/spissatus）与形状包络见 §15；`puffs` 为高画质每簇云瓣数（中/低档仍按 `puffMul` 0.72/0.45 取整）。
 
 高度包络：low 1250–3350 m、mid 4780–6220 m、high 9560–10440 m，落在需求给的低/中/高三个高度带内。每格（ix, iz）由 `hashInt2` 决定有无与中心抖动、半径、厚度、强度（纯函数 `cloudClusterAt`，±1 邻格足以覆盖最大半径）。**漂移是确定性常数**（层风），不依赖运行时风配置，因为 `sampleCloudDensityWorld` 合同签名不带 WindConfig；文档在此明示。
 
@@ -363,3 +365,126 @@ export declare function sampleCloudDensityWorld(x: number, y: number, z: number,
 - **测试**：`npx vitest run --reporter=dot` → **43 files / 328 tests passed**（新增 `tests/env/flow-cloud-upgrade.test.ts` 3 项：流线带几何/实例/预算/角色配比/流场 uniform、云实例数与噪声边界/卷云风向 uniform；新增 `tests/sim/manual-sas.test.ts` 4 项：去风/默认风 180→420+ m/s 加速稳定性、150–420 m/s 配平巡航俯仰率/过载、`manualSasGainDivisor` 动压调度系数；`natural-visuals.test.ts` 三角形等式更新为含 `airflowStreaks × 14 × 2`）。
 - **类型与构建**：`npx tsc --noEmit` exit 0；`npx vite build` exit 0（仅有既有 Vite >500 kB 体积提示与字体引用提示）；环境预览包 `public/env/preview.bundle.js` 已用 `node --import ./tests/smoke/support/esbuild-wasm-preload.mjs tests/env/preview/build.mjs` 重建。
 - **性能口径**：`drawCallEstimate` 不变（high/medium 10、low 9）；`triangles` high 143,276 / medium 88,776 / low 44,864（含气流 44,800 / 25,200 / 11,200），均在 envMaxTriangles 内。云片数量增加带来的透明混合填充增量与 GPU 帧时间**未测量**（无 WebGL 环境）；若实际帧预算紧张，可先降档（medium/low 的 billboard 数约减半/减至 1/7）或关闭气流/云影。
+
+## 15. 云层渲染升级：远近自适应体积感与多形态云种（2027-01-01）
+
+### 15.1 动机与不变量
+
+- 用户反馈：继续优化云层渲染，**无论远处还是近处观察云团都尽量接近实际效果**，且**云的形态各异**。§14 的 CPU 镜像基线暴露的具体问题：① 宽而扁的云体用带 y 剪切的 2D 噪声投影（`x+0.55y`）雕刻，产生贯穿云体的斜向/竖向“帘幕/刷痕”和竖向柱状面片；② 迎光面受光过平（近景云区亮度标准差仅约 14/255），云底不够暗、缺少蓝灰阴影；③ 低层所有云簇共用同一种“1 核心 + 黄金角肩瓣”布局，形态雷同；④ `nearFadeMeters` [1350, 950, 680] 使低层云在约 380 m 内就完全淡出，贴近时反而看不到细节。
+- 不变量：`EnvironmentHandle` / `EnvironmentRenderStats` 字段、`CLOUD_LAYERS` 高度/半厚/网格/覆盖率/半径/漂移/强度/云影权重、`CLOUD_TIERS` 层数与 `puffMul`/`viewMul`、每档云层数（3/3/2）、每实例 2 三角形、`cloudBillboards < 2500`、三档 `envMaxTriangles` / `envMaxDrawCalls`、`sampleCloudDensityWorld` 语义（核心白化 >0.5、晴空洁净、漂移确定性、垂直局域化）、入云白化、`NormalBlending`/`depthWrite:false`/层内远→近排序/层间 renderOrder 20/21/22、每层 1 draw call 均保持不变。
+- 修改文件：`src/environment/pure.ts`（新增 `CloudSpeciesSpec` / `CLOUD_SPECIES`，`CloudCluster` 增加 species 与形状包络字段，`layerDensityAt` 改为同形解析；`puffs` 14/9/5 → 18/10/6）、`src/environment/clouds.ts`（云种分布与圆瓣布局、新增 `aForm`/`aSpecies` 实例属性与写入）、`src/environment/shaders.ts`（`CLOUD_VERTEX`/`CLOUD_FRAGMENT` 重构）、`src/environment/visualTuning.ts`（默认调参）、`src/environment/index.ts`（导出 `CLOUD_SPECIES`）、新增 `tests/env/cloud-variety.test.ts`（3 项）。
+
+### 15.2 云种与形态体系（每簇确定性选择）
+
+每簇在 `cloudClusterAt` 里用 `weather = valueNoise2(x/46000+3.7, z/46000−9.1, seed+9001+layer·37)` 作大尺度天气带，物种滚数 `u = frac(hash(ix,iz,s+407) + (weather−0.5)·0.45)`；活跃天气带偏向更高大/更密实的云种。各云种的渲染包络（同时用于解析密度，垂直中心保持在层高度 `altitudeM`）：
+
+| 层 | 云种 id（`CLOUD_SPECIES[layer]`） | `u` 区间 | envR×R | envT×T | 沿风拉伸 | shear | baseCut | densityFactor |
+|---|---|---|---|---|---|---|---|---|
+| low | 0 humilis 平积云 | 0–0.20 | 0.95 | 0.55 | 1.12 | 0.04 | −0.87 | 0.92 |
+| low | 1 mediocris 中积云 | 0.20–0.56 | 0.86 | 0.72 | 1.00 | 0.10 | −0.67 | 1.00 |
+| low | 2 congestus 浓积云塔 | 0.56–0.84 | 0.68 | 0.86 | 0.92 | 0.26 | −0.56 | 1.06 |
+| low | 3 stratiformis 层积云带 | 0.84–1.00 | 0.82 | 0.34 | 1.42 | 0.05 | −1.00 | 0.96 |
+| mid | 0 altocumulus stratiformis 片状 | 0–0.42 | 0.90 | 0.50 | 1.20 | 0.04 | −1.00 | 1.00 |
+| mid | 1 altocumulus floccus 碎簇 | 0.42–0.76 | 0.62 | 0.62 | 0.95 | 0.08 | −0.72 | 1.02 |
+| mid | 2 altocumulus lenticularis 荚状 | 0.76–1.00 | 0.72 | 0.40 | 1.35 | 0.00 | −1.00 | 1.04 |
+| high | 0 cirrus fibratus 毛卷云 | 0–0.42 | 0.90 | 0.60 | 1.65 | 0.08 | −2（无底切） | 0.96 |
+| high | 1 cirrus uncinus 钩卷云 | 0.42–0.76 | 0.66 | 0.62 | 1.30 | 0.18 | −2 | 1.00 |
+| high | 2 cirrus spissatus 密卷云 | 0.76–1.00 | 0.55 | 0.50 | 1.05 | 0.04 | −2 | 1.08 |
+
+- **尺寸与倾斜**：低层云底大致落在 `altitude − 0.48·thicknessM`（各物种经 `baseCut` 对齐）；`congestus` 竖向最高、最窄并顺风倾斜（`shear 0.26`，上部向下风偏移 0.26×envR），`stratiformis` 沿风拉长 1.42× 且扁薄；`lenticularis` 扁长平滑、`floccus` 紧凑碎簇；`fibratus` 沿风拉伸最长。
+- **云瓣布局（`clouds.ts`）**：每簇 `round(puffs·puffMul)` 个面片，用确定性分层 Fibonacci 采样放在物种包络内——高度按 `(k+0.5)/N` 分层 + 抖动、黄金角 `k·2.39996…` 定方位、径向 `sqrt(h)` 分层、按 `cq.x` 的剪切项跟随上层向下风偏移；云瓣改为**近似圆形**（`sx=2·puffR`，`sy=2·puffR·(0.88+0.18h)`，`puffR = envR·0.52/0.54/0.66·(0.84+0.32h)·(0.94+0.12·weather)`，low/mid/high）。单张面片不再当独立椭圆轮廓用，而是宽软采样；最终轮廓由 shader 用**全簇共享的物种包络 + 3D 噪声**雕出，相邻云瓣融合成不规则花椰菜状整体。
+- **解析同步**：`layerDensityAt`（`sampleCloudDensityWorld` / 解析云影 / 入云白化共用）改用同一风对齐、剪切、拉伸与 `baseCut` 因子，保证“看到的云”和“飞进去的白化触发”一致；核心密度仍 >0.4、晴空 <0.1、±(2·thickness+500) m 之外为 0。`bakeShadow` 仍用原椭圆 splat（近似保留）。
+
+### 15.3 Shader 重构（`CLOUD_VERTEX` / `CLOUD_FRAGMENT`）
+
+- **新实例属性**：`aForm vec4 = (alongStretch, shear, baseCut, phase)`、`aSpecies float`（新增 `aForm`/`aSpecies` 缓冲并每帧写入）；`aCluster vec4` 改为物种包络中心（y 恒为层高度）+ envR，`aThick` 为 envT。全部声明为 varying 传入片元，`shader-static` 校验通过。
+- **物种坐标与法线**：`cloudWindDir()` 取 `uStreakDir` 水平风基；`cloudClusterCoord(p)` 返回归一化坐标 `cq = ((along − shear·yN·R)/(R·stretch), yN, across/R)`，`cloudClusterNormal(cq)` 为 `|cq|²/2` 的解析梯度（含剪切项）——云体的椭球法线、太阳弦长（`sd = d(cq)/dp·uSunDir`）和轮廓共用同一物种框架。
+- **真 3D 噪声取代 2D 剪切投影**：新增 `envHash13` 与 `envNoiseGrad3`（3D 值噪声 + 五次插值 + 解析 `(value, d/dx, d/dy, d/dz)`，8 角点哈希）。低/中层：宏形状 `f` = 2 个 3D 梯度八度（`macroFreq ≈ 0.0018–0.0026 /m`）+ 每簇 `phase` 偏移决定雕刻形态；细节 `df` = 1 个 3D 八度（~0.008–0.012 /m），近距 <1.4–5.6 km 叠加 ×3.9 的额外八度；billow = 2 个 3D ridged 八度（`cellFreq = (0.003,0.004,0.003)`，逆 `|2n−1|` 取圆瓣，`smoothstep` 重映射），8→20 km 随距离淡出、<1.8–9 km 叠加 ×5.2 第三阶 florets，并按像素 footprint 限带，**完全去掉了旧版 2D Worley 与 `w2=(x+0.55y, z−0.55y)` 投影**。卷云仍用沿风/横风的世界坐标 2D 纤维噪声（薄云片不需要 3D 团块）。
+- **轮廓**：`env = 1 − smoothstep(0.58 − 0.10·nearSharp, 1.01 − 0.14·nearSharp, cr + erosion)`，`nearSharp` 在 2.2–14 km 衰减（近处边缘更实、远处更柔）；`erosion = (f−0.5)·macroAmp + (df−0.5)·0.30 + (billow−0.5)·0.24`；`baseMask = smoothstep(baseCut − 0.08, baseCut + 0.18, cq.y + (f−0.5)·0.06)` 形成略不规则的平云底，积云底部再渐薄成碎云；`boundary` 仍先在 `0.82–1.0` 衰减，绝无四边形硬切。
+- **物种特化**：`lenticularis` 将 `erosionAmp` 降至 0.34、df/billow 权重 ×0.38/×0.30、孔洞减弱、密度略增，得到平滑透镜叠层；卷云按 `vSpecies`：`fibratus` 直长纤维，`uncinus` 加低频 `sin` 弯曲 warp（±1500/520 m）与钩冠密度调制，`spissatus` 缩短纤维（`kAlong 0.66`）、降低纤维对比（0.42）并提高密度（1.42）。三种卷云共用风拉伸包络、`(f, fib, fine)` 世界空间纤维与 `boundary` 软边。
+- **近远细节**：`distanceDetail = mix(1.0, 0.36, smoothstep(6000, 28000, vPuffDepth))`（远处更柔）；`nearFadeMeters` 由 [1350, 950, 680] 降到 **[240, 280, 360]**（0.28× 起淡），贴近/飞越云团时不再提前消失，配合近距细节八度与更实的近边。
+- **光照与体积感**：
+  - 法线：`N = normalize(mix(billboard伪法线, Nc, 0.82) − reliefT·uRelief)`；`relief = fGrad·(refLen·macroAmp·distanceDetail) + billowGrad·(refLen·0.16·distanceDetail)`，其中 `billowGrad` 用 3D 噪声的平滑解析梯度（不做绝对值折角），使云瓣受光/背光有真实起伏而不碎裂。
+  - 直射：`wrap = smoothstep((ndl+0.35)·0.74)`，`direct` 权重 `(0.14 + 0.86·wrap²)`（背光面显著变暗）；**定向光学厚度** `opticalW = optical·mix(1.30, 0.74, wrap)`——迎光坡面在云体内穿越较短、背光坡面穿过全云，`sunTrans = 0.66·e^(−opticalW) + 0.34·e^(−0.24·opticalW)` 两段多次散射；`optical` 系数 1.70→1.95，`clusterShadowStrength` 0.7→0.9、`selfShadowStrength` 1.0→1.05。
+  - 环境与云底：天空/地面半球环境光按 `vertical` 混合，整体 ×(0.26+0.46·hemi) 并乘核心遮蔽（白天核心 0.26、卷云 0.80）与 `mix(0.62, 1.08, vertical)`；积云/高积云 `baseShade` 从云底 0.42 / 0.68 随 `cq.y` 升到 1（同时作用于直射与环境光）；环境色偏冷 `(0.88, 0.97, 1.10)`，最终太阳项为 `uSunColor·uSunIntensity·1.15·direct`，粉末/银边/冷 rim/大气透视/入云白化沿用。
+- **`visualTuning.ts` 默认值**：`selfShadowStrength 1.05`、`clusterShadowStrength 0.9`、`reliefStrength 0.9`、`nearFadeMeters [240, 280, 360]`；`motionScale / densityExtinction / silverLining / horizonFusion / opacityScale` 不变。
+
+### 15.4 验证与证据
+
+- **CPU 镜像前后对比（非 WebGL 截图）**：`docs/evidence/environment/cloud-realism/` 下有 7 张 PNG 与 [README](evidence/environment/cloud-realism/README.md)（far / near / near-zoom / chase / cirrus / twilight / species 拼图），旧版对照在 `docs/evidence/environment/flow-cloud/`。新图可见：低层由“竖向帘幕/圆柱”变为圆润花椰菜云体，迎光白顶与蓝灰阴影分离，云底较平且底部更暗，物种拼图中 humilis/congestus/stratiformis/floccus/lenticularis/uncinus 轮廓明显不同。近景 FOV 26 云区亮度统计（CPU 镜像，第二轮细化后）lumaMean≈189、lumaStd≈29、lumaMin≈98、lumaMax≈236（第一轮 190/30/105/238；调光前 lumaStd≈14、范围约 175–235）。
+- **离线 GLSL 编译**：`@webgpu/glslang@0.0.15` 对转换后的 `cloud.vert` / `cloud.frag` / `airflow.vert` / `airflow.frag`（310 es + Vulkan uniform block）全部 **OK**；`shader-static.test.ts` 通过（所有 uniform 提供、属性存在、varying 匹配、ASCII/括号/递增 smoothstep/tonemapping）。
+- **测试**：`npx tsc --noEmit` exit 0；`npx vitest run --reporter=dot` → **45 files / 336 tests passed**（新增 `tests/env/cloud-variety.test.ts` 3 项：云种表与形状因子差异、三层云场均出现多种物种且确定性、每个云实例的 `aForm`/`aSpecies`/`aCluster`/`aThick` 与物种表一致；原有 `clouds.test.ts` 10 项、`flow-cloud-upgrade.test.ts` 3 项、`natural-visuals.test.ts` 6 项、`shader-static.test.ts` 3 项全部通过）；`npm run build`（tsc + vite build）exit 0；`public/env/preview.bundle.js` 已重建。
+- **云片数量**（默认 seed、默认取景；high 档）：high 2,010（low 1,314 + mid 540 + high 156）、medium 960（611+273+76）、low 304（low 256 + high 48），均 < 2,500 测试上限；三角形记账仍为 `cloudBillboards × 2`，`drawCallEstimate` 不变；三档预算逐档满足。
+- **诚实限制**：① 本机仍无法启动无头浏览器（Edge `0x80000003`），**没有真实 WebGL2 编译日志、截图或 GPU 帧时间**；产物只是离线 glslang + CPU 镜像 + Node 测试。② CPU 镜像片元命中量（1024×640、far 场景）约 2.29M，相比旧 shader 明显增大（云瓣 quad 更大 + 3D 多八度噪声，每命中像素约 5–6 次 `envNoiseGrad3`）；**GPU 填充开销未测**，若实际帧率吃紧可降档（medium/low 云片约减半/1/6）、调小 `viewMul`，或先关闭云影/气流。③ 仍是 billboard 面片 + 共享体积场，不是体积 raymarch；没有真实夹卷/相变/降水/砧状云/云内视差，`lenticularis`/`uncinus` 是形态近似，云影仍按单层椭圆烘焙（未跟随物种拉伸/剪切）。④ 物理语义：仅视觉/形态升级，不改变 `sampleCloudDensityWorld` 的入云白化阈值与任何飞行仿真参数。
+
+### 15.5 第二轮细化：边缘、暮光云底受光与着色成本（2027-01-01 晚）
+
+在 15.1–15.4 基础上继续针对“远看/近看都更像真实云”与上一轮暴露的填充开销做了一轮细化（只改 `src/environment/shaders.ts`；`clouds.ts` / `pure.ts` 布局与物种表、`visualTuning.ts` 默认值不变）：
+
+- **轮廓边缘更自然（近处更脆、远处更柔）**：
+  - 细节侵蚀按包络边缘加权：`edgeGain = mix(0.80, 1.35, smoothstep(0.30, 0.92, cr))`，使 `df` / `billow` 对轮廓外缘的侵蚀更强（边缘破碎成不规则云瓣/絮状），云体内部保持更干净平滑、不再满屏均匀噪点。
+  - 近景包络阈值略微收紧：`env = 1 − smoothstep(0.59 − 0.12·nearSharp, 1.00 − 0.16·nearSharp, cr + erosion)`（距离 0 时约 0.47–0.84，14 km 外 0.59–1.00）。
+- **内部层次更深**：新增 `bodyShadow = mix(0.82, 1.18, clamp(thick, 0, 1))` 乘入 `optical`，厚实的云瓣核心比较薄的边缘穿过更多水路径，云内阴影与受光对比更立体（`optical` 其余系数不变）。
+- **暮光/日出日落云底与云侧受光（underglow）**：新增 `twilight = smoothstep(−0.10, 0.02, uSunDir.y)·(1 − smoothstep(0.04, 0.22, uSunDir.y))`；当太阳在地平线附近/刚落下（−5.7°…+12.7°，峰值在 −5.7°…+1.1°）时，用一束近水平且略向上倾斜的暖色光 `lowDir = normalize(vec3(sun.x, min(sun.y, 0) − 0.20, sun.z))` 从下方/侧面照亮云底与侧壁：
+  `lowTrans = 0.55·e^(−0.85·optical) + 0.45·e^(−0.22·optical)`，`col += uTint·uSunColor·(twilight·(0.45 + 0.55·uSunIntensity)·1.6·lowDirect)`。太阳升高后 `twilight` 自动归零。`cpu-mirror-cloud-twilight.png` 中原来的暗棕剪影变为有暖橙余晖的云底与灰蓝云顶。
+- **远处卷云淡出**：高层（`uLayerKind == 2`）在 30–68 km 距离把 alpha 渐降到 0.55（`alpha *= mix(1.0, 0.55, smoothstep(30000, 68000, vPuffDepth))`），远处卷云纱融进天空而不是像平白圆盘；配合本轮锚点仰视场景，fibratus/uncinus 的沿风长纤维清晰可见。
+- **着色成本优化**：
+  - 只取值的细节噪声改用**无梯度 3D 值噪声** `envNoise3`（五次插值、8 哈希，但不计算 `d/dx,d/dy,d/dz`），供 `df` 与近距 `df2` 使用；
+  - billow **第二八度仅在 `cellFade > 0.25` 时求值**，且权重按 `smoothstep(0.25, 0.45, cellFade)` 从 0 平滑淡入（阈值处贡献恰为 0，避免出现距离环/接缝；详见 §15.6），远处每命中片元少一次完整 3D 梯度噪声求值；近距 billow 与 floret 第三阶不变。
+  - 说明：CPU 镜像的命中片元数（取决于云片 quad 面积）与着色成本无直接 GPU 时间；上述为减少 ALU/噪声求值的结构性优化，**真实 GPU 帧时间仍未测量**。
+- **验证（第二轮）**：`npx tsc --noEmit` exit 0；`npx vitest run tests/env` → **8 files / 57 tests passed**；全量 `npx vitest run` → **45 files / 336 tests passed**；`npm run build` exit 0；glslang 离线编译 OK（cloud.vert 2035 / cloud.frag 16867 字节 SPIR-V）；`public/env/preview.bundle.js` 已重建；`docs/evidence/environment/cloud-realism/` 7 张 CPU 镜像图与 species 拼图已用第二轮 shader 重绘。
+
+### 15.6 修复：云层中可见的直线/分界线（2027-01-01）
+
+用户反馈“云层的纵向中心能明显看到一条分界线”。排查后定位到两个会造成直线/接缝的成因，都已修复（只改 `src/environment/shaders.ts`，CPU 镜像同步）：
+
+1. **billow 第二八度的硬距离阈值（第二轮引入的接缝）**
+   - 原因：`if (cellFade > 0.35)` 是硬分支，而 `cellFade` 主要取决于每实例的 `vPuffDepth`；阈值对应约 15.5 km 距离，该距离两侧的云片 puff 会突然从“双八度 billow”切到“单八度”（billow 值与法线梯度同时突变），在云层里形成一圈/一条明暗分界（`far` 场景对比：关闭该分支时差异集中在两条水平带，最多约 10/255；在云团恰跨阈值时会被放大成穿过云团的分界）。
+   - 修复：改为 `if (cellFade > 0.25)` 内按 `w2 = smoothstep(0.25, 0.45, cellFade)` 把第二八度对 `billow` 值与梯度按权重 0→1 平滑淡入。阈值处权重恰为 0，与跳过分支时完全连续；远距离（`cellFade ≤ 0.25`）仍不计算第二八度，保住成本收益。
+2. **高层卷云水平薄片在掠射视角压成笔直横线**
+   - 原因：卷云密度 `f / fib / fine` 只依赖水平坐标（`wAlong, wa`），没有任何高度（`wpos.y`）变化；垂直轮廓就是光滑椭球切片 `1 − smoothstep(0.36, 0.98, cr + …)`。当相机接近高层高度（如 10.5 km 的 `high` 场景）或远地平线附近以接近掠射的角度看云层时，薄片投影成几像素高的水平带，上下边界是数学上笔直的平面 → 出现明显的水平“分界线”（`highex` 对照图中左侧大片卷云就是笔直横条）。
+   - 修复：① 让高度进入纤维场与垂直轮廓：`wy = wpos.y + (phase−0.5)·380`，`qa.y / qb.y / qc.y` 分别加入 `wy·0.0042 / 0.0130 / 0.0400` 的高度变化，使纤维在层厚内起伏；包络拆分为水平 `swath = 1 − smoothstep(0.30, 1.00, radial + (f−0.5)·0.55)` 与带噪声的柔和垂直剖面 `vProf = 1 − smoothstep(0.25, 1.25, |cq.y| + (f−0.5)·0.35 + (vNoise−0.5)·0.55)`（新增一次 `envNoise2`），上下边缘变成絮状而非刀切直线。② 对高层增加掠射淡出：`alpha *= mix(0.15, 1.0, smoothstep(0.006, 0.050, |viewDir.y|))`，视线与水平面夹角小于约 0.34°–2.9° 时把薄纱平滑融进大气雾色，不再画出一根亮白横线；仰视/俯视角度大于约 3° 的卷云（`cpu-mirror-cloud-cirrus.png`）不受影响。
+3. **顺带清理的潜在硬边**：
+   - `if (cr > 1.6) return` 提前剔除改为 `cr > 2.0`：按最大负侵蚀（低层 −0.68 / 中层 −0.77）推导，`cr > 2.0` 时 `env` 必然为 0，旧阈值 1.6 在极端噪声下可能截掉 `env ≈ 0.09` 的非零碎片，形成硬壳边缘。
+   - 积云平底扰动 `(f−0.5)·0.06` → `0.10`，云底不再过于笔直。
+
+- **验证（修复轮）**：`npx tsc --noEmit` exit 0；`npx vitest run` → **45 files / 336 tests passed**；glslang 离线编译 OK（cloud.frag 17321 字节）；`npm run build` exit 0；`public/env/preview.bundle.js` 已重建；`docs/evidence/environment/cloud-realism/` 7 张 PNG 与 species 拼图已按修复后 shader 重绘（`high` 场景下原来左侧笔直的卷云横条已变为柔和云纱；`cirrus` 仰视场景卷云纤维更蓬松自然）。限制同 §15.4：无真实 WebGL2 截图/GPU 帧时间，若仍看到具体位置的分界，请提供截图/视角以便继续定位。
+
+### 15.7 真正根因：平坦云种（层积云带/高积云）薄饼包络的掠射直边（2027-01-01）
+
+用户随后提供截图并在 CPU 镜像里复现：直线不是 §15.6 的 billow 距离缝，也不是卷云，而是**低层 `stratiformis`（层积云带）与中层 `stratiformis`/`lenticularis`（高积云片/荚状）这类“薄饼”云种**在低于云层的视角下被压成笔直水平边：
+
+- **现象复现**：在 `.workbuddy` 用 `anchor:[0,3]`（低层 stratiformis 簇）从下方 5 km、仰角约 4° 观察，得到的镜像里边缘出现贯穿云带的笔直“分界线”（与用户截图中白色云顶下的灰色平板边缘一致）；只画 mid 层时也可见多条平直细条。
+- **根因**：`envT = envThicknessFactor × thicknessM` 对平坦云种只有约 240–590 m 半厚，而水平半径 2–7 km（径厚比 8–20:1）；包络是光滑椭球，噪声对轮廓的垂直起伏只有 `erosion × envT ≈ 几十~一百米`，在低仰角投影下不足 1–2 px → 椭球上下缘在屏幕上退化成近乎笔直的横线。低层 stratiformis 更因 `baseCut = −1` 且 `envT = 0.34T` 被压成极薄圆盘，从下方看就是一块边缘笔直、底部带卷边的灰蓝色平板。
+- **修复**（`pure.ts` 物种表 + `shaders.ts`）：
+  1. `CLOUD_SPECIES[0][3]`（low stratiformis）：`envRadiusFactor 0.82→0.86`，`envThicknessFactor 0.34→0.56`，`alongStretch 1.42→1.30`，`baseCut −1.00→−0.72` → 变为有厚度的滚动云峰带（仍比 congestus/mediocris 宽而低，`alongStretch 1.30 > 1.2` 保持层积云带的拉长特征）。
+  2. 中层三个云种整体加厚、减少极端拉长：`stratiformis envT 0.50→0.78 / envR 0.90→0.88 / stretch 1.20→1.15`；`floccus envT 0.62→0.78 / envR 0.62→0.66`；`lenticularis envT 0.40→0.62 / envR 0.72→0.76 / stretch 1.35→1.28`（仍保留 `lens.envT < floccus.envT`、`lens.stretch > floccus.stretch` 的物种差异与平滑透镜着色）。
+  3. **垂直域扭曲**：低/中层包络改用 `crW = length(vec3(cq.x, cq.y + yWarp, cq.z))`，其中 `yWarp = ((f−0.5)·0.50 + (billow−0.5)·0.30)·(1−0.70·lensSpec)`，使整个包络（顶部、底部、边缘）随共享 3D 场上下滚动起伏约 ±0.4·envT，而不是平滑椭球切片；`baseMask` 同样加 `yWarp·0.50`，云底也略带波浪；`lensSpec` 抑制 70% 保持荚状平滑。
+  4. 提前剔除同步放宽到安全范围：`cq.y < vForm.z − 0.40 || cr > 2.6`（按 yWarp ±0.4 与最大负侵蚀推导，避免新的硬截断）。
+  5. 解析密度 `layerDensityAt` 使用同物种 `envThicknessM/envRadiusM`，自动与渲染保持一致；`CLOUD_LAYERS.puffs` 不变，billboard 上限不变。
+- **验证（§15.7）**：CPU 镜像对照 `strato-edge`：三条笔直水平边变为起伏的云峰/云底；`far` 场景低层云团全部变为有体积的块状云，原穿插其间的直边消失；中/高纬平片状云厚度明显增加。`npx tsc --noEmit` exit 0；`npx vitest run` → **45 files / 336 tests passed**；glslang 离线编译 OK（cloud.frag 17468 字节）；`npm run build` exit 0；`public/env/preview.bundle.js` 已重建；`docs/evidence/environment/cloud-realism/` 7 张 PNG 与 species 拼图已用本轮 shader 重绘。限制同 §15.4：仍无真实 WebGL2 截图 / GPU 帧时间，最终效果请在浏览器 `/env/preview.html` 复核。
+
+### 15.8 中层高积云重做与卷云/近卡细化（2027-01-01 续）
+
+用户继续反馈截图（一片片光滑扁平的“薄盘”叠加 + 右上角细直白条）。CPU 镜像复现后确认剩余观感问题来自三处并一起处理：
+
+- **中层高积云不再是一片光滑薄盘**：
+  - 物种表（`pure.ts`）：`altocumulus-stratiformis` `envT 0.78→0.72`、`floccus 0.78→0.85`、`lenticularis 0.62→0.66 / envR 0.76→0.74 / stretch 1.28→1.22`；中层物种概率从 `42%/34%/24%` 改为 **`54% stratiformis / 36% floccus / 10% lenticularis`**（光滑荚状云变成稀有特例，不再是中层主力）。
+  - 碎块化：中层在 `cloudVolume` 里新增 `clump = envNoise3(wpos·(0.00105,0.0015,0.00105) + phaseOff·1.9 + drift)`（~1 km 级）并 `gaps = smoothstep(0.34, 0.50, clump + (f−0.5)·0.12)`，`holes` 下限从 0.42 降到 0.20，把整片云团真正切碎成带天空空隙的小云块；`lensSpec` 保留 `lenticularis` 的平滑实心透镜。
+  - 边缘柔化：中层 `env` 阈值加宽（`envIn −0.10`、`envOut +0.05` → 边缘过渡区约 0.56，比低层柔和 40%），不再是刀切椭圆边。
+  - 细节保留更远：中层 `cellFade` 距离衰减由 `8–20 km` 放宽到 `14–36 km`，`distanceDetail` 由 `1→0.36@6–28 km` 改为 `1→0.55@8–36 km`，避免中距离高积云因细节淡出重新变成光滑平板。
+  - 云片更小更多：`CLOUD_LAYERS.mid.puffs 10→12`，`clouds.ts` 中层 `puffSizeK 0.54→0.44`（每簇 12 个更小圆瓣，云块更碎、贴近中层高度时巨卡减少；high 档云片总数 1314+648+156=2118 < 2500 仍合规）。
+- **近处巨卡淡出**：片元在 `alpha` 上乘 `smoothstep(0.35, 0.95, vPuffDepth / max(vHalfSize.x, vHalfSize.y, 1))`——当云片几乎糊满相机（贴近/飞入云团或与云层同高）时平滑淡出，避免巨幅半透明 billboard 变成竖直拖影；低层 4 km 正常近景（`vPuffDepth/halfSize ≈ 2.9`）不受影响。
+- **高层卷云在低仰角更柔**：`alpha` 对高层加 `mix(0.10, 1.0, smoothstep(0.030, 0.150, |viewDir.y|))`（仰角 <~5.6° 渐隐、<~1.7° 只剩 10%），并把距离淡出从 `30–68 km → 0.55` 提前加强为 `24–62 km → 0.40`；`CLOUD_SPECIES[2]` 三层卷云的 `envT` 从 `0.60/0.62/0.50` 提高到 **`0.85/0.90/0.78`**，远处细白线/锯齿帽状投影大幅减弱，`cirrus` 仰视场景保持纤维状云丝。
+- **验证（§15.8）**：CPU 镜像新增证据 `cpu-mirror-cloud-mid.png`（中层 5680 m 近距离视图），背景竖直拖影明显减少、前景高积云呈碎块状云团；`far` 场景中层云由“平盘”变为成排小云块、卷云细线减少。`npx tsc --noEmit` exit 0；`npx vitest run` → **45 files / 336 tests passed**（`tests/env` 8 files / 57 tests）；glslang 离线编译 OK（cloud.frag 17976 字节）；`npm run build` exit 0；`public/env/preview.bundle.js` 已重建；`docs/evidence/environment/cloud-realism/` 8 张 PNG 与 species 拼图全部重绘。限制同 §15.4（无真实 WebGL2 / GPU 帧时间，最终以浏览器 `/env/preview.html` 为准）。
+
+### 15.9 近景云体凝聚化：去“棉花球/泡沫”与游离碎屑（2027-01-01 续）
+
+用户最新截图展示近景低层积云：看起来像许多独立圆球/气泡拼成（带深色轮廓与内部灰斑），周围散落许多游离白色碎点；中层云条带也带气泡状圆环。CPU 镜像以 2× 分辨率（2048×1280）复现了同一问题（高分辨率下近距细节八度、边缘高频侵蚀与 billow 法线把单张云片塑成气泡/碎屑）。本轮围绕“凝聚成整体云体”调参：
+
+- **更小更多的云瓣**：低层 `CLOUD_LAYERS.low.puffs 18→22`、`puffSizeK 0.52→0.44`（每簇 22 个更小圆瓣，覆盖更均匀、相邻云瓣充分交叠）；中层保持 12 瓣×0.44；high 档云片总数 1606+648+156 = **2410 < 2500**（各档仍满足 `< 2500` 预算，`tests/env` 全过）。`medium`/`low` 档按 `puffMul` 自动缩放。
+- **云瓣核心更实、边缘更软**：`splat` 平台半径 `0.28→0.42`（`1 − smoothstep(0.42, 1.0, r)`），相邻云瓣更快并成连续云体，减少云瓣边界圆环。
+- **包络对比化，清除游离碎屑**：`env` 经平滑对比重映射 `env = env²(3−2·env)`——外缘低密度孤岛快速归零，不再变成漂浮白点，云体核心保持实心；`baseMask` 过渡带从 `−0.08…+0.18` 放宽到 `−0.10…+0.35`（云底向上渐浓，减少近看云底的斑驳孔洞）。
+- **压低边缘高频侵蚀（减少破碎孤岛）**：`edgeGain 0.80–1.35 → 0.85–1.15`，`df` 侵蚀系数 `0.30→0.26`，`billow` 侵蚀系数 `0.24→0.20`；轮廓仍由大尺度 3D 场与 yWarp 塑形，但外缘不再碎裂成小岛。
+- **柔和“气泡/泡沫”明暗**：`billowGrad` 进入法线的系数 `0.16→0.10`（减弱每个云瓣被照亮成独立小球的感觉），`crevice` 对比 `0.74+0.26·billow → 0.80+0.20·billow`（云瓣间暗沟变浅）；`lump` 对密度调制 `0.48+0.52·lump → 0.55+0.45·lump`；内部核心环境光下限 `0.26→0.38`（`mix(1, 0.38, coreOcc…)`），云内灰斑不再像孔洞/气泡。
+- **验证（§15.9）**：2× 分辨率近景对照（`ev-near-2x`）显示云体成为连贯的花椰菜状整体，游离白点基本消失、云瓣轮廓不再像独立圆球；`far`/`near`/`near-zoom` 保持好对比：`near-zoom` 亮度统计 lumaMean≈187、lumaStd≈32、lumaMin≈106、lumaMax≈236。`npx tsc --noEmit` exit 0；`npx vitest run` → **45 files / 336 tests passed**（`tests/env` 8 files / 57 tests）；glslang 离线编译 OK（cloud.frag 18007 字节）；`npm run build` exit 0；`public/env/preview.bundle.js` 已重建；`docs/evidence/environment/cloud-realism/` 8 张 PNG 与 species 拼图已全部重绘。
