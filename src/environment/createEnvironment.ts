@@ -12,12 +12,18 @@ import {
 import { clamp } from '../shared/math';
 import { sampleTerrainHeightM } from '../shared/terrain';
 import { sampleWindField } from '../shared/wind';
+import {
+  DEFAULT_WEATHER_ID, isWeatherId, lightningFlashAt, weatherPreset,
+} from '../shared/weather';
+import type { PrecipitationKind, WeatherId } from '../shared/weather';
 import { AirflowSystem } from './airflow';
 import { CloudSystem } from './clouds';
 import {
-  computeSkySample, inCloudFactorFromDensity, mixHex, sampleCloudDensityWorld, sunDirection,
-  type SkySample,
+  applyWeatherToCloudFog, applyWeatherToSky, cloudFieldForWeather, computeSkySample,
+  inCloudFactorFromDensity, mixHex, sampleCloudDensityWorld, sunDirection,
+  type CloudFieldModifier, type SkySample,
 } from './pure';
+import { PrecipitationSystem } from './precipitation';
 import { SkySystem } from './sky';
 import { TerrainSystem } from './terrain';
 import { createEnvUniforms, type EnvUniforms } from './uniforms';
@@ -96,6 +102,9 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
   let qualityCurrent: QualityTier = options.quality ?? 'high';
   const windConfig = mergeWindConfig(options.windConfig);
   const renderer = options.renderer;
+  let weatherId: WeatherId = isWeatherId(options.weather) ? options.weather : DEFAULT_WEATHER_ID;
+  let weather = weatherPreset(weatherId);
+  let cloudField: CloudFieldModifier = cloudFieldForWeather(weatherId);
 
   // Save the scene-owned state we temporarily replace (restored verbatim on dispose).
   const previousFog = scene.fog;
@@ -116,10 +125,12 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
   const water = new WaterSystem(shared);
   let clouds = new CloudSystem(seed, qualityCurrent, shared);
   const airflow = new AirflowSystem(seed, windConfig);
+  const precipitation = new PrecipitationSystem(shared);
   root.add(sky.group);
   root.add(terrain.group);
   root.add(water.group);
   root.add(clouds.group);
+  root.add(precipitation.group);
   root.add(airflow.group);
 
   const fog = new THREE.FogExp2(0xb8c6d6, 5e-5);
@@ -132,14 +143,21 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
   let lastInput: EnvironmentUpdateInput | null = null;
   let lastSunEl = 26;
   let lastQualityTier: QualityTier = qualityCurrent;
+  let weatherClockS = 0;
+  let lightningFlash = 0;
+  const forwardTemp = new THREE.Vector3();
+  const lightningTint = new THREE.Color(0.72, 0.82, 1.0);
 
   function computeStats(): EnvironmentRenderStats {
     const spec = QUALITY_TIER_SPECS[qualityCurrent];
     const cloudDraws = clouds.activeLayerCount;
     const airflowOn = airflow.activeCount > 0;
+    const precipOn = precipitation.activeCount > 0;
+    const precipKind: PrecipitationKind = precipitation.kind;
     const drawCallEstimate = 1 /* sky dome */ + (1 + terrain.rings.length) /* terrain rings */
-      + 1 /* ocean */ + cloudDraws + (airflowOn ? 1 : 0);
-    const triangles = sky.domeTriangles + terrain.triangles + water.triangles + clouds.triangles + airflow.triangles;
+      + 1 /* ocean */ + cloudDraws + (precipOn ? 1 : 0) + (airflowOn ? 1 : 0);
+    const triangles = sky.domeTriangles + terrain.triangles + water.triangles + clouds.triangles
+      + precipitation.triangles + airflow.triangles;
     const mean = airflow.meanRelativeFlow;
     return {
       quality: qualityCurrent,
@@ -153,6 +171,11 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
       skyZenithHex: lastSky.zenithHex,
       skyHorizonHex: lastSky.horizonHex,
       starVisibility: lastSky.starVisibility,
+      weather: weatherId,
+      precipitationType: precipKind,
+      precipitationIntensity: precipKind === 'none' ? 0 : weather.precipitation.intensity,
+      lightningFlash,
+      snowCover: weather.snowCover,
       terrainIsProceduralLabel: TERRAIN_PROCEDURAL_LABEL,
     };
   }
@@ -178,10 +201,16 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
       quality: input.quality,
       sunElevationDeg: input.sunElevationDeg,
       flags: { ...input.flags },
+      weather: input.weather,
     };
   }
 
   function applyUpdate(input: EnvironmentUpdateInput): void {
+    if (input.weather !== undefined && isWeatherId(input.weather) && input.weather !== weatherId) {
+      weatherId = input.weather;
+      weather = weatherPreset(weatherId);
+      cloudField = cloudFieldForWeather(weatherId);
+    }
     const spec = QUALITY_TIER_SPECS[qualityCurrent];
     const flags: EnvironmentFlags = {
       airflow: input.flags ? input.flags.airflow !== false : DEFAULT_ENVIRONMENT_FLAGS.airflow,
@@ -211,33 +240,41 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
       z: camera && Number.isFinite(camera.position?.z) ? camera.position.z : camWorld.z - origin.z,
     };
     const camAlt = clamp(camWorld.y, 0, 32000);
+    const dt = clamp(finiteOr(input.renderDeltaS, 0), 0, 0.1);
 
     // --- atmosphere / light ----------------------------------------------------------------
-    const skySample = computeSkySample(camAlt, sunEl, qualityCurrent);
+    const skySample = applyWeatherToSky(computeSkySample(camAlt, sunEl, qualityCurrent), weatherId, sunEl);
     lastSky = skySample;
     shared.uZenith.value.set(skySample.zenithHex);
     shared.uHorizon.value.set(skySample.horizonHex);
     shared.uHazeColor.value.set(skySample.horizonHex);
     shared.uSunColor.value.set(skySample.sunLightColorHex);
-    shared.uSunIntensity.value = skySample.sunLightIntensity;
-    shared.uHemiIntensity.value = skySample.hemiIntensity;
+    weatherClockS += dt;
+    lightningFlash = weather.lightning > 0 ? clamp(weather.lightning * lightningFlashAt(weatherClockS, seed), 0, 1) : 0;
+    shared.uLightning.value = lightningFlash;
+    shared.uSunColor.value.lerp(lightningTint, lightningFlash * 0.55);
+    shared.uSunIntensity.value = skySample.sunLightIntensity * (1 + 1.8 * lightningFlash);
+    shared.uHemiIntensity.value = skySample.hemiIntensity * (1 + 1.1 * lightningFlash);
     shared.uHazeDensity.value = skySample.hazeDensity;
     shared.uTime.value = timeSimS;
     const sun = sunDirection(sunEl);
     shared.uSunDir.value.set(sun.x, sun.y, sun.z);
     shared.uSkyColor.value.copy(shared.uZenith.value).lerp(shared.uHorizon.value, 0.5);
     shared.uGroundColor.value.copy(shared.uHazeColor.value).multiplyScalar(0.42);
-    shared.uCloudFogColor.value.set(cloudFogHex(sunEl));
+    shared.uCloudFogColor.value.set(applyWeatherToCloudFog(cloudFogHex(sunEl), weatherId, sunEl));
     shared.uRenderOrigin.value.set(origin.x, origin.y, origin.z);
     shared.uDetailScale.value = spec.cloudDetailScale;
     shared.uCloudsVisible.value = flags.clouds ? 1 : 0;
+    shared.uWeatherDarkness.value = weather.clouds.darkness;
+    shared.uCloudOpacity.value = weather.clouds.opacity;
+    shared.uSnowLineM.value = ENV_VISUAL_TUNING.terrain.snowLineM * (1 - weather.snowCover) - 260 * weather.snowCover;
     const windSpeed = Math.hypot(wind.velocityWorldMps.x, wind.velocityWorldMps.z);
     shared.uWaveSlopeScale.value = ENV_VISUAL_TUNING.water.waveSlopeScale
       * clamp(0.72 + windSpeed * ENV_VISUAL_TUNING.water.windSlopeGain, 0.7, 1.6);
 
     // --- in-cloud factor at the camera (same analytic field as the billboard clusters) -----
     const density = flags.clouds
-      ? sampleCloudDensityWorld(camWorld.x, camWorld.y, camWorld.z, timeSimS, seed)
+      ? sampleCloudDensityWorld(camWorld.x, camWorld.y, camWorld.z, timeSimS, seed, cloudField)
       : 0;
     inCloudFactor = clamp(inCloudFactorFromDensity(density), 0, 1);
     shared.uInCloud.value = inCloudFactor;
@@ -253,9 +290,9 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
     water.update(camRender.x, camRender.z);
     clouds.update(
       camWorld.x, camWorld.z, origin.x, origin.z, timeSimS, timeReset,
-      flags.clouds, flags.cloudShadows, spec.cloudShadowsEnabled, sunEl, camWorld.y,
+      flags.clouds, flags.cloudShadows, spec.cloudShadowsEnabled, sunEl, camWorld.y, cloudField,
     );
-    const sunDisk = clamp((sunEl + 1.5) / 2.0, 0, 1);
+    const sunDisk = clamp((sunEl + 1.5) / 2.0, 0, 1) * weather.sky.sunDisk;
     sky.update(
       sunEl, camAlt, qualityCurrent,
       camRender.x, camRender.y, camRender.z,
@@ -263,8 +300,29 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
       skySample.starVisibility, sunDisk,
     );
 
+    // --- precipitation (rain streaks / snow flakes around the camera) ----------------------
+    forwardTemp.set(0, 0, -1);
+    if (camera && typeof camera.getWorldDirection === 'function') {
+      try { camera.getWorldDirection(forwardTemp); } catch { forwardTemp.set(0, 0, -1); }
+    }
+    if (!Number.isFinite(forwardTemp.x) || !Number.isFinite(forwardTemp.y) || !Number.isFinite(forwardTemp.z)
+      || (forwardTemp.x === 0 && forwardTemp.y === 0 && forwardTemp.z === 0)) forwardTemp.set(0, 0, -1);
+    precipitation.update({
+      kind: weather.precipitation.type,
+      intensity: weather.precipitation.intensity,
+      quality: qualityCurrent,
+      cameraRenderX: camRender.x,
+      cameraRenderY: camRender.y,
+      cameraRenderZ: camRender.z,
+      forwardX: forwardTemp.x,
+      forwardY: forwardTemp.y,
+      forwardZ: forwardTemp.z,
+      windEastMps: wind.velocityWorldMps.x,
+      windNorthMps: -wind.velocityWorldMps.z,
+      dtS: dt,
+    });
+
     // --- airflow tracers --------------------------------------------------------------------
-    const dt = clamp(finiteOr(input.renderDeltaS, 0), 0, 0.1);
     airflow.update({
       dtS: dt,
       timeSimS,
@@ -319,6 +377,17 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
       if (disposed) return;
       if (tier !== qualityCurrent) applyQuality(tier);
     },
+    setWeather(next: WeatherId): void {
+      if (disposed || !isWeatherId(next)) return;
+      if (next === weatherId) return;
+      weatherId = next;
+      weather = weatherPreset(weatherId);
+      cloudField = cloudFieldForWeather(weatherId);
+      if (lastInput) {
+        lastInput = { ...lastInput, weather: weatherId, renderDeltaS: 0 };
+        applyUpdate(lastInput);
+      }
+    },
     sampleGroundHeightM(worldXM: number, worldZM: number): number {
       return sampleTerrainHeightM(worldXM, worldZM, seed);
     },
@@ -336,6 +405,7 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
       terrain.dispose();
       water.dispose();
       clouds.dispose();
+      precipitation.dispose();
       airflow.dispose();
       fallbackShadowTexture.dispose();
       // Restore the scene-owned properties saved at creation.
@@ -367,6 +437,7 @@ export function createEnvironment(options: CreateEnvironmentOptions): Environmen
     quality: qualityCurrent,
     sunElevationDeg: 26,
     flags: { ...DEFAULT_ENVIRONMENT_FLAGS },
+    weather: weatherId,
   };
   lastInput = cloneInput(defaultInput);
   applyUpdate(defaultInput);

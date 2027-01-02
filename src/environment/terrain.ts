@@ -204,7 +204,7 @@ function makeTerrainMaterial(shared: TerrainUniformBundle, saltMap: THREE.Textur
       uBumpStrength: { value: ENV_VISUAL_TUNING.terrain.bumpStrength },
       uCrackCellM: { value: ENV_VISUAL_TUNING.terrain.crackCellM },
       uCrackStrength: { value: ENV_VISUAL_TUNING.terrain.crackStrength },
-      uSnowLineM: { value: ENV_VISUAL_TUNING.terrain.snowLineM },
+      uSnowLineM: shared.uSnowLineM,
       uWetBandM: { value: ENV_VISUAL_TUNING.terrain.wetShoreBandM },
       uSunInscatter: { value: ENV_VISUAL_TUNING.terrain.sunInscatter },
       uMarkOpacity: { value: ENV_VISUAL_TUNING.terrain.calibrationMarkOpacity },

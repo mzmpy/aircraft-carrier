@@ -299,6 +299,31 @@ describe('integrated FlightExperience runtime (real SimEngine + airframe + envir
     expect(container.querySelector('[data-testid="loading-overlay"]')).toBeNull();
   });
 
+  it('weather selection updates the UI readout, app state and real sim wind field', async () => {
+    const { experience, api, container } = await mountLive();
+    expect(experience.store.getState().weather).toBe('partly-cloudy');
+    const before = api.getFlightState()!.wind.turbulenceIntensity;
+    const storm = container.querySelector('[data-testid="weather-storm"]') as HTMLButtonElement;
+    expect(storm).not.toBeNull();
+    storm.click();
+    expect(experience.store.getState().weather).toBe('storm');
+    expect(experience.store.getState().wind).toMatchObject({ prevailingEastMps: 22, prevailingNorthMps: 12, turbulence: 0.65 });
+    await waitFor(() => container.querySelector('[data-testid="weather-active-label"]')?.textContent === '雷暴', 'storm readout');
+    expect(container.querySelector('[data-testid="weather-storm"]')?.getAttribute('aria-pressed')).toBe('true');
+    api.stepSimulation(20);
+    const flight = api.getFlightState()!;
+    expect(flight.wind.turbulenceIntensity).toBeCloseTo(0.65, 6);
+    expect(flight.wind.turbulenceIntensity).toBeGreaterThan(before);
+    expect(Number.isFinite(flight.mach)).toBe(true);
+    const snow = container.querySelector('[data-testid="weather-snow"]') as HTMLButtonElement;
+    snow.click();
+    expect(experience.store.getState().weather).toBe('snow');
+    api.stepSimulation(5);
+    expect(api.getFlightState()!.wind.turbulenceIntensity).toBeCloseTo(0.22, 6);
+    await waitFor(() => container.querySelector('[data-testid="weather-active-label"]')?.textContent === '降雪', 'snow readout');
+    expect(container.querySelector('[data-testid="weather-readout"]')?.textContent).toContain('中雪');
+  });
+
 
   it('reports the FR-040 boot completion weights in order 0.05 / 0.40 / 0.70 / 0.95 / 1.0', async () => {
     const container = document.createElement('div');

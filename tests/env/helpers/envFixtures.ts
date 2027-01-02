@@ -5,6 +5,7 @@ import type {
 } from '../../../src/shared/contracts';
 import { DEFAULT_WIND_CONFIG, QUALITY_TIER_SPECS } from '../../../src/shared/contracts';
 import { sampleWindField } from '../../../src/shared/wind';
+import type { WeatherId } from '../../../src/shared/weather';
 
 /** Minimal renderer stub: the environment only touches the renderer behind capability guards. */
 export function mockRenderer(): THREE.WebGLRenderer {
@@ -52,6 +53,7 @@ export interface InputOptions {
   quality?: QualityTier;
   sunElevationDeg?: number;
   flags?: { airflow?: boolean; clouds?: boolean; cloudShadows?: boolean };
+  weather?: WeatherId;
   altitudeM?: number;
 }
 
@@ -83,6 +85,7 @@ export function makeInput(o: InputOptions = {}): EnvironmentUpdateInput {
       clouds: o.flags?.clouds ?? true,
       cloudShadows: o.flags?.cloudShadows ?? true,
     },
+    ...(o.weather !== undefined ? { weather: o.weather } : {}),
   };
 }
 
@@ -102,4 +105,3 @@ export function nonFinitePaths(obj: unknown, prefix = ''): string[] {
 export function tierSpec(q: QualityTier) {
   return QUALITY_TIER_SPECS[q];
 }
-

@@ -16,6 +16,11 @@ import {
   SURFACE_DEFLECTION_LIMITS_DEG,
   SURFACE_IDS,
 } from '../shared/contracts';
+import {
+  DEFAULT_WEATHER_ID,
+  isWeatherId,
+  weatherPreset,
+} from '../shared/weather';
 
 const LOADING_RANK: Readonly<Record<BootPhase, number>> = {
   boot: 0,
@@ -74,6 +79,7 @@ export function createInitialAppState(overrides?: Partial<AppState>): AppState {
     cameraMode: 'cinematic',
     envFlags: { airflow: true, clouds: true, cloudShadows: true },
     wind: { ...DEFAULT_WIND_CONFIG },
+    weather: DEFAULT_WEATHER_ID,
     sunElevationDeg: 26,
     motionPreference: 'system',
     systemReducedMotion: false,
@@ -284,6 +290,17 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         }
       }
       return changed ? { ...state, wind: next } : state;
+    }
+    case 'SET_WEATHER': {
+      if (!isWeatherId(action.weather) || state.weather === action.weather) return state;
+      const preset = weatherPreset(action.weather);
+      const wind: WindConfig = {
+        ...state.wind,
+        prevailingEastMps: preset.wind.eastMps,
+        prevailingNorthMps: preset.wind.northMps,
+        turbulence: clamp01(preset.wind.turbulence),
+      };
+      return { ...state, weather: action.weather, wind };
     }
     case 'SET_SUN_ELEVATION': {
       const deg = clamp(Number.isFinite(action.deg) ? action.deg : state.sunElevationDeg, -4, 75);

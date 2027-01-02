@@ -94,6 +94,10 @@ export function createAppController(store: AppStore, flight: FlightRuntimePort, 
         case 'SET_WIND':
           flight.setWindConfig(action.patch);
           return;
+        case 'SET_WEATHER':
+          // Weather presets also carry a typical wind / turbulence envelope for the sim.
+          if (after.weather !== before.weather) flight.setWindConfig(after.wind);
+          return;
         case 'SET_SUN_ELEVATION':
           scene.setSunElevation(after.sunElevationDeg);
           return;

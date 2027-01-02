@@ -1,4 +1,7 @@
 import type * as THREE from 'three';
+import type { WeatherId } from './weather';
+
+export type { WeatherId } from './weather';
 
 // ============================================================================
 // RANGE-02 · J-36 Flight Test Lab — Canonical shared contracts
@@ -785,6 +788,7 @@ export interface CreateEnvironmentOptions {
   seed?: number;
   quality?: QualityTier;
   windConfig?: Partial<WindConfig>;
+  weather?: WeatherId;
 }
 export interface EnvironmentUpdateInput {
   camera: THREE.Camera;                 // render-space camera (position = world - renderOrigin)
@@ -802,6 +806,7 @@ export interface EnvironmentUpdateInput {
   quality: QualityTier;                 // idempotent quality check: rebuild tier-dependent buffers only on change
   sunElevationDeg: number;              // -4..75 (clamped)
   flags: EnvironmentFlags;
+  weather?: WeatherId;                  // omitted -> keep current weather (default 'partly-cloudy')
 }
 export interface EnvironmentRenderStats {
   quality: QualityTier;
@@ -815,6 +820,11 @@ export interface EnvironmentRenderStats {
   skyZenithHex: string;                 // current sky zenith hex color (for tests/HUD tint)
   skyHorizonHex: string;                // current sky horizon hex color
   starVisibility: number;               // 0..1 current star opacity
+  weather: WeatherId;                  // active weather preset id
+  precipitationType: 'none' | 'rain' | 'snow'; // active precipitation layer
+  precipitationIntensity: number;      // 0..1 nominal precipitation strength
+  lightningFlash: number;              // 0..1 current lightning flash envelope
+  snowCover: number;                    // 0..1 snow-line lowering factor
   terrainIsProceduralLabel: string;     // '程序化地形 · 非真实地理'
 }
 export interface EnvironmentHandle {
@@ -822,6 +832,7 @@ export interface EnvironmentHandle {
   readonly quality: QualityTier;
   update(input: EnvironmentUpdateInput): void;
   setQuality(tier: QualityTier): void;
+  setWeather(weather: WeatherId): void;
   sampleGroundHeightM(worldXM: number, worldZM: number): number; // MUST equal sampleTerrainHeightM(x, z, seed)
   getInCloudFactor(): number;
   getStats(): EnvironmentRenderStats;
@@ -883,6 +894,7 @@ export interface AppState {
   cameraMode: CameraMode;
   envFlags: EnvironmentFlags;
   wind: WindConfig;
+  weather: WeatherId;
   sunElevationDeg: number;
   motionPreference: MotionPreference;
   systemReducedMotion: boolean;         // OS prefers-reduced-motion media query match
@@ -917,6 +929,7 @@ export type AppAction =
   | { type: 'SET_CAMERA_MODE'; cameraMode: CameraMode }
   | { type: 'SET_ENV_FLAGS'; patch: Partial<EnvironmentFlags> }
   | { type: 'SET_WIND'; patch: Partial<WindConfig> }
+  | { type: 'SET_WEATHER'; weather: WeatherId }
   | { type: 'SET_SUN_ELEVATION'; deg: number }
   | { type: 'SET_MOTION_PREFERENCE'; preference: MotionPreference }
   | { type: 'SYSTEM_REDUCED_MOTION'; matches: boolean }

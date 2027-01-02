@@ -142,6 +142,7 @@ uniform float uHorizonDip;
 uniform float uStarVisibility;
 uniform float uInCloud;
 uniform float uSunDisk;
+uniform float uLightning;
 varying vec3 vDir;
 
 ${GLSL_SKY_RADIANCE}
@@ -187,6 +188,9 @@ void main() {
     float s = starLayer(dir, 230.0, 0.9955) + starLayer(dir, 95.0, 0.998) * 1.7;
     col += vec3(0.82, 0.90, 1.0) * s * starVis * (0.55 + 0.45 * (1.0 - clamp(h, 0.0, 1.0)));
   }
+
+  // Thunderstorm lightning: a cool flash brightens the whole dome, strongest near the zenith.
+  col += vec3(0.55, 0.68, 1.0) * uLightning * (0.40 + 0.60 * smoothstep(-0.02, 0.55, h));
 
   // Smooth Earth-limb fill below the apparent dipped horizon (avoids a hard sky/sea seam).
   float below = 1.0 - smoothstep(-0.014, 0.016, h);
@@ -805,6 +809,9 @@ uniform float uMotion;
 uniform float uDensityExtinction;
 uniform float uSilverLining;
 uniform float uHorizonFusion;
+uniform float uWeatherDarkness;
+uniform float uLightning;
+uniform float uCloudOpacity;
 uniform int uLayerKind;
 varying vec2 vP;
 varying vec3 vMeta;
@@ -1125,7 +1132,7 @@ void main() {
   float farFade = 1.0 - smoothstep(uMaxDist * 0.72, uMaxDist, vPuffDepth);
   // Per-instance density only nudges the optical thickness, so no puff reads as a separate sheet.
   float densityMul = mix(0.86, 1.10, clamp(vMeta.z, 0.0, 1.0));
-  float alpha = (1.0 - exp(-d0 * uDensityExtinction * densityMul)) * uOpacity * nearFade * farFade;
+  float alpha = (1.0 - exp(-d0 * uDensityExtinction * densityMul)) * uOpacity * uCloudOpacity * nearFade * farFade;
   // Distant cirrus veils melt into the sky instead of reading as flat white discs near the horizon.
   if (uLayerKind == 2) alpha *= mix(1.0, 0.40, smoothstep(24000.0, 62000.0, vPuffDepth));
   // Cards that nearly envelop the camera (flying inside a cluster / at the layer's altitude) fade
@@ -1214,6 +1221,10 @@ void main() {
   direct += 0.02 * (0.35 + 0.65 * wrap) * (1.0 - 0.40 * coreOcc);
   ambientCol *= vec3(0.88, 0.97, 1.10);
   vec3 col = uTint * (ambientCol + uSunColor * (uSunIntensity * 1.15 * direct));
+  // Overcast / storm decks: dim the body and press dense cores toward the grey cloud base
+  // colour so a high straight-line sun cannot leave cumulus looking bright and fair-weather.
+  col *= mix(1.0, 0.58, uWeatherDarkness);
+  col = mix(col, uCloudFogColor * 0.66, uWeatherDarkness * 0.36 * coreOcc);
   if (twilight > 0.001) {
     vec3 lowDir = normalize(vec3(uSunDir.x, min(uSunDir.y, 0.0) - 0.20, uSunDir.z));
     float wrapLow = clamp((dot(N, lowDir) + 0.30) * 0.72, 0.0, 1.0);
@@ -1229,6 +1240,8 @@ void main() {
   col += uSunColor * (uSunIntensity * thinEdge * forwardPeak * uSilverLining * 0.55 * (0.25 + 0.75 * sunUp));
   float rim = pow(clamp(1.0 - abs(dot(N, toCamW)), 0.0, 1.0), 3.0);
   col += skyAmb * rim * 0.18 * (uLayerKind == 2 ? 0.5 : 1.0);
+  // Lightning lights the deck from inside: cores flare brighter than thin edges.
+  col += vec3(0.52, 0.64, 0.94) * uLightning * (0.26 + 0.86 * coreOcc + 0.30 * vertical);
 
   // Aerial perspective through an exponential atmosphere. The in-scattered colour is the sky
   // radiance behind the cloud, so distant decks dissolve into the exact sky colour at that

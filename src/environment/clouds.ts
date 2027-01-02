@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import type { QualityTier } from '../shared/contracts';
 import { hashInt2 } from '../shared/prng';
 import {
-  CLOUD_LAYERS, CLOUD_SPECIES, clamp01, cloudClustersInRange, smoothstep, sunDirection, valueNoise2,
+  CLOUD_LAYERS, CLOUD_SPECIES, NEUTRAL_CLOUD_FIELD, clamp01, cloudClustersInRange, smoothstep,
+  sunDirection, valueNoise2, type CloudFieldModifier,
 } from './pure';
 import { CLOUD_FRAGMENT, CLOUD_VERTEX } from './shaders';
 import type { EnvUniforms } from './uniforms';
@@ -88,6 +89,9 @@ function makeCloudMaterial(shared: EnvUniforms, layerIndex: number, opacity: num
       uInCloud: shared.uInCloud,
       uTime: shared.uTime,
       uDetailScale: shared.uDetailScale,
+      uWeatherDarkness: shared.uWeatherDarkness,
+      uLightning: shared.uLightning,
+      uCloudOpacity: shared.uCloudOpacity,
       uStreakDir: { value: streakDir },
       uDrift: { value: new THREE.Vector2(layer.driftX, layer.driftZ) },
       uOpacity: { value: opacity * ct.opacityScale[layerIndex] },
@@ -149,6 +153,7 @@ export class CloudSystem {
   private buildZ = Number.NaN;
   private rebuildDistM = 9000;
   private visible = true;
+  private field: CloudFieldModifier = NEUTRAL_CLOUD_FIELD;
 
   // --- cloud shadow texture -------------------------------------------------------
   private shadowSize = 0;
@@ -213,7 +218,7 @@ export class CloudSystem {
     this.shadowTime = Number.NEGATIVE_INFINITY;
   }
 
-  private bakeShadow(cx: number, cz: number, sunEl: number, timeSimS: number): void {
+  private bakeShadow(cx: number, cz: number, sunEl: number, timeSimS: number, field: CloudFieldModifier): void {
     const size = this.shadowSize;
     if (size <= 0) return;
     const accum = this.shadowAccum;
@@ -229,7 +234,7 @@ export class CloudSystem {
       for (const layerIndex of this.spec.layerIndices) {
         const layer = CLOUD_LAYERS[layerIndex];
         if (layer.shadowWeight <= 0) continue;
-        const clusters = cloudClustersInRange(layerIndex, cx, cz, half + layer.radiusMaxM * 2, this.seed, timeSimS);
+        const clusters = cloudClustersInRange(layerIndex, cx, cz, half + layer.radiusMaxM * field.width * 2, this.seed, timeSimS, field);
         const drop = layer.altitudeM / dir.y;
         for (const c of clusters) {
           const wcx = c.x + layer.driftX * timeSimS - dir.x * drop;
@@ -379,7 +384,7 @@ export class CloudSystem {
     for (const rt of this.layers) {
       const layer = CLOUD_LAYERS[rt.layerIndex];
       const viewR = layer.viewRadiusM * this.spec.viewMul;
-      const clusters = cloudClustersInRange(rt.layerIndex, camX, camZ, viewR, this.seed, t);
+      const clusters = cloudClustersInRange(rt.layerIndex, camX, camZ, viewR, this.seed, t, this.field);
       const perCluster = Math.max(1, Math.round(layer.puffs * this.spec.puffMul));
       const windLen = Math.max(1e-4, Math.hypot(layer.driftX, layer.driftZ));
       const wdx = layer.driftX / windLen;
@@ -466,12 +471,25 @@ export class CloudSystem {
     timeSimS: number, forceRebuild: boolean, cloudsVisible: boolean,
     shadowRequested: boolean, shadowAvailable: boolean, sunElevationDeg: number,
     camWorldY = 2000,
+    field: CloudFieldModifier = NEUTRAL_CLOUD_FIELD,
   ): void {
     this.visible = cloudsVisible;
     this.group.visible = cloudsVisible;
     const t = Number.isFinite(timeSimS) ? timeSimS : 0;
+    const prev = this.field;
+    const fieldChanged = prev.width !== field.width || prev.density !== field.density
+      || prev.thickness !== field.thickness || prev.speciesBias !== field.speciesBias
+      || prev.coverage[0] !== field.coverage[0] || prev.coverage[1] !== field.coverage[1]
+      || prev.coverage[2] !== field.coverage[2];
+    if (fieldChanged) {
+      this.field = field;
+      // Cloud shadows were baked from the previous deck: force a fresh bake promptly.
+      this.shadowTime = Number.NEGATIVE_INFINITY;
+      this.shadowCenterX = Number.NaN;
+      this.shadowCenterZ = Number.NaN;
+    }
     const moved = !this.built || Math.hypot(camWorldX - this.buildX, camWorldZ - this.buildZ) > this.rebuildDistM;
-    if (moved || forceRebuild) this.rebuild(camWorldX, camWorldZ, t);
+    if (moved || forceRebuild || fieldChanged) this.rebuild(camWorldX, camWorldZ, t);
 
     // --- cloud shadows -----------------------------------------------------------
     const shadowOn = shadowRequested && shadowAvailable && this.shadowSize > 0;
@@ -483,7 +501,7 @@ export class CloudSystem {
       const el = Math.max(-4, Math.min(75, sunElevationDeg));
       const stale = !Number.isFinite(this.shadowCenterX) || this.shadowCenterX !== cx || this.shadowCenterZ !== cz
         || Math.abs(el - this.shadowSunEl) > 1.2 || t < this.shadowTime || (t - this.shadowTime) > 0.75;
-      if (stale) this.bakeShadow(cx, cz, el, t);
+      if (stale) this.bakeShadow(cx, cz, el, t, this.field);
       this.shared.uShadowCenter.value.set(this.shadowCenterX, this.shadowCenterZ);
       this.shared.uShadowSize.value = this.shadowRegionM;
     }

@@ -31,6 +31,14 @@ export interface EnvUniforms {
   uWaveSlopeScale: { value: number };
   /** 1 when visible cloud billboards are enabled, 0 when clouds are toggled off. */
   uCloudsVisible: { value: number };
+  /** 0..1 extra cloud darkening driven by the active weather preset. */
+  uWeatherDarkness: { value: number };
+  /** 0..1 short lightning flash envelope shared by sky, clouds and lighting. */
+  uLightning: { value: number };
+  /** Snow line (m MSL) for the terrain shader; lowered by snow weather. */
+  uSnowLineM: { value: number };
+  /** Weather opacity multiplier on cloud billboard alpha. */
+  uCloudOpacity: { value: number };
 }
 
 export function createEnvUniforms(): EnvUniforms {
@@ -57,5 +65,9 @@ export function createEnvUniforms(): EnvUniforms {
     uDetailScale: { value: 1 },
     uWaveSlopeScale: { value: 1.15 },
     uCloudsVisible: { value: 1 },
+    uWeatherDarkness: { value: 0 },
+    uLightning: { value: 0 },
+    uSnowLineM: { value: 2140 },
+    uCloudOpacity: { value: 1 },
   };
 }

@@ -4,6 +4,7 @@
 import type { QualityTier } from '../shared/contracts';
 import { clamp } from '../shared/math';
 import { hashInt2 } from '../shared/prng';
+import { weatherPreset } from '../shared/weather';
 
 // ---------------------------------------------------------------------------
 // Sky sample (contract: docs/contracts.md section E)
@@ -139,6 +140,51 @@ export function computeSkySample(altitudeM: number, sunElevationDeg: number, qua
     starVisibility,
     skyOpticalDepthScale: opticalDepth,
   };
+}
+
+/** Clamp helper for environment fields that is local to weather application. */
+function clampField(value: number, fallback: number, min: number, max: number): number {
+  return clamp(Number.isFinite(value) ? value : fallback, min, max);
+}
+
+/**
+ * Weather layer applied on top of the clear-sky sample. Keeping this pure and separate means
+ * the base sky model (and its tests) stays untouched, while the neutral 'partly-cloudy' preset
+ * returns the exact input reference.
+ */
+export function applyWeatherToSky(base: SkySample, weatherId: unknown, sunElevationDeg: number): SkySample {
+  const sky = weatherPreset(weatherId).sky;
+  const neutral = sky.blend <= 0 && sky.sunTintBlend <= 0 && sky.hazeMultiplier === 1
+    && sky.sunIntensity === 1 && sky.hemiIntensity === 1 && sky.starMultiplier === 1;
+  if (neutral) return base;
+  const sunEl = clamp(Number.isFinite(sunElevationDeg) ? sunElevationDeg : 26, -4, 75);
+  const toDay = smoothstep(2.0, 16.0, sunEl);
+  const targetZenith = mixHex(sky.zenithNightHex, sky.zenithDayHex, toDay);
+  const targetHorizon = mixHex(sky.horizonNightHex, sky.horizonDayHex, toDay);
+  const zenithHex = mixHex(base.zenithHex, targetZenith, sky.blend);
+  const horizonHex = mixHex(base.horizonHex, targetHorizon, sky.blend);
+  const sunTint = clamp01(sky.sunTintBlend * sky.blend);
+  const sunLightColorHex = mixHex(base.sunLightColorHex, sky.sunTintHex, sunTint);
+  return {
+    zenithHex,
+    horizonHex,
+    hazeDensity: base.hazeDensity * Math.max(0, sky.hazeMultiplier),
+    sunLightIntensity: base.sunLightIntensity * Math.max(0, sky.sunIntensity),
+    sunLightColorHex,
+    hemiIntensity: base.hemiIntensity * Math.max(0, sky.hemiIntensity),
+    starVisibility: clamp01(base.starVisibility * Math.max(0, sky.starMultiplier)),
+    skyOpticalDepthScale: base.skyOpticalDepthScale,
+  };
+}
+
+/** Cloud-deck whiteout colour after applying the weather palette. */
+export function applyWeatherToCloudFog(baseCloudFogHex: string, weatherId: unknown, sunElevationDeg: number): string {
+  const sky = weatherPreset(weatherId).sky;
+  if (sky.blend <= 0) return baseCloudFogHex;
+  const sunEl = clamp(Number.isFinite(sunElevationDeg) ? sunElevationDeg : 26, -4, 75);
+  const toDay = smoothstep(2.0, 16.0, sunEl);
+  const target = mixHex(sky.cloudFogNightHex, sky.cloudFogDayHex, toDay);
+  return mixHex(baseCloudFogHex, target, sky.blend);
 }
 
 // ---------------------------------------------------------------------------
@@ -279,13 +325,44 @@ export interface CloudCluster {
   phase: number;
 }
 
+/** Weather-driven cloud field modifiers shared by analytic density, billboards and shadows. */
+export interface CloudFieldModifier {
+  coverage: readonly [number, number, number];
+  width: number;
+  density: number;
+  thickness: number;
+  speciesBias: number;
+}
+
+export const NEUTRAL_CLOUD_FIELD: CloudFieldModifier = {
+  coverage: [1, 1, 1], width: 1, density: 1, thickness: 1, speciesBias: 0,
+};
+
+export function cloudFieldForWeather(weatherId: unknown): CloudFieldModifier {
+  const c = weatherPreset(weatherId).clouds;
+  return {
+    coverage: [
+      clampField(c.coverage[0], 1, 0, 3),
+      clampField(c.coverage[1], 1, 0, 3),
+      clampField(c.coverage[2], 1, 0, 3),
+    ],
+    width: clampField(c.width, 1, 0.5, 2),
+    density: clampField(c.density, 1, 0.2, 2),
+    thickness: clampField(c.thickness, 1, 0.5, 2),
+    speciesBias: clampField(c.speciesBias, 0, -1, 1),
+  };
+}
+
 /** Deterministic cluster for cell (ix, iz) at time 0; null when the cell is clear. */
-export function cloudClusterAt(layerIndex: number, ix: number, iz: number, seed: number): CloudCluster | null {
+export function cloudClusterAt(
+  layerIndex: number, ix: number, iz: number, seed: number, field: CloudFieldModifier = NEUTRAL_CLOUD_FIELD,
+): CloudCluster | null {
   const layer = CLOUD_LAYERS[layerIndex];
   if (!layer) return null;
   const s = (seed | 0) + layerIndex * 7919;
   const presence = hashInt2(ix, iz, s + 401);
-  if (presence >= layer.coverage) return null;
+  const coverageMul = field.coverage[layerIndex] ?? 1;
+  if (presence >= clamp01(layer.coverage * coverageMul)) return null;
   const h2 = hashInt2(ix, iz, s + 402);
   const h3 = hashInt2(ix, iz, s + 403);
   const h4 = hashInt2(ix, iz, s + 404);
@@ -293,11 +370,12 @@ export function cloudClusterAt(layerIndex: number, ix: number, iz: number, seed:
   const h6 = hashInt2(ix, iz, s + 406);
   const x = (ix + 0.18 + 0.64 * h2) * layer.cellM;
   const z = (iz + 0.18 + 0.64 * h3) * layer.cellM;
-  const radiusM = layer.radiusMinM + (layer.radiusMaxM - layer.radiusMinM) * h4;
-  const thicknessM = layer.halfThicknessM * (0.68 + 0.64 * h5);
-  const strength = layer.strength * (0.74 + 0.26 * h6);
+  const width = clamp(field.width, 0.5, 2);
+  const radiusM = (layer.radiusMinM + (layer.radiusMaxM - layer.radiusMinM) * h4) * width;
+  const thicknessM = layer.halfThicknessM * (0.68 + 0.64 * h5) * clamp(field.thickness, 0.5, 2);
+  const strength = clamp01(layer.strength * (0.74 + 0.26 * h6) * clamp(field.density, 0.2, 2));
   const weather = valueNoise2(x / 46000 + 3.7, z / 46000 - 9.1, seed + 9001 + layerIndex * 37);
-  const species = cloudSpeciesIndex(layerIndex, hashInt2(ix, iz, s + 407), weather);
+  const species = cloudSpeciesIndex(layerIndex, hashInt2(ix, iz, s + 407), clamp01(weather + field.speciesBias));
   const spec = CLOUD_SPECIES[layerIndex][species];
   return {
     layer: layerIndex,
@@ -341,7 +419,10 @@ export function valueNoise2(x: number, z: number, seed: number): number {
   return lo + (hi - lo) * fz;
 }
 
-function layerDensityAt(layerIndex: number, x: number, y: number, z: number, timeSimS: number, seed: number): number {
+function layerDensityAt(
+  layerIndex: number, x: number, y: number, z: number, timeSimS: number, seed: number,
+  field: CloudFieldModifier = NEUTRAL_CLOUD_FIELD,
+): number {
   const layer = CLOUD_LAYERS[layerIndex];
   const t = Number.isFinite(timeSimS) ? timeSimS : 0;
   const bx = x - layer.driftX * t;
@@ -357,7 +438,7 @@ function layerDensityAt(layerIndex: number, x: number, y: number, z: number, tim
   let best = 0;
   for (let dz = -1; dz <= 1; dz += 1) {
     for (let dx = -1; dx <= 1; dx += 1) {
-      const c = cloudClusterAt(layerIndex, ix0 + dx, iz0 + dz, seed);
+      const c = cloudClusterAt(layerIndex, ix0 + dx, iz0 + dz, seed, field);
       if (!c) continue;
       const relx = bx - c.x;
       const relz = bz - c.z;
@@ -385,13 +466,15 @@ function layerDensityAt(layerIndex: number, x: number, y: number, z: number, tim
  * Analytic cloud density (0..1) at a world point. The three ellipsoidal cluster layers are
  * combined with saturating union; each layer drifts by its documented deterministic wind.
  */
-export function sampleCloudDensityWorld(x: number, y: number, z: number, timeSimS: number, seed: number): number {
+export function sampleCloudDensityWorld(
+  x: number, y: number, z: number, timeSimS: number, seed: number, field: CloudFieldModifier = NEUTRAL_CLOUD_FIELD,
+): number {
   const px = Number.isFinite(x) ? x : 0;
   const py = Number.isFinite(y) ? y : 0;
   const pz = Number.isFinite(z) ? z : 0;
   let clear = 1;
   for (let li = 0; li < CLOUD_LAYERS.length; li += 1) {
-    const d = layerDensityAt(li, px, py, pz, timeSimS, seed);
+    const d = layerDensityAt(li, px, py, pz, timeSimS, seed, field);
     if (d > 0) clear *= 1 - clamp01(d);
   }
   return clamp01(1 - clear);
@@ -405,7 +488,7 @@ export function inCloudFactorFromDensity(density: number): number {
 /** All clusters of one layer whose (drifted) footprint can touch the query square. */
 export function cloudClustersInRange(
   layerIndex: number, centerXWorld: number, centerZWorld: number, halfExtentM: number,
-  seed: number, timeSimS: number,
+  seed: number, timeSimS: number, field: CloudFieldModifier = NEUTRAL_CLOUD_FIELD,
 ): CloudCluster[] {
   const layer = CLOUD_LAYERS[layerIndex];
   if (!layer) return [];
@@ -419,7 +502,7 @@ export function cloudClustersInRange(
   const out: CloudCluster[] = [];
   for (let iz = iz0; iz <= iz1; iz += 1) {
     for (let ix = ix0; ix <= ix1; ix += 1) {
-      const c = cloudClusterAt(layerIndex, ix, iz, seed);
+      const c = cloudClusterAt(layerIndex, ix, iz, seed, field);
       if (!c) continue;
       const reach = halfExtentM + c.radiusM;
       if (Math.abs(c.x - bx) <= reach && Math.abs(c.z - bz) <= reach) out.push(c);
@@ -432,7 +515,10 @@ export function cloudClustersInRange(
  * Cloud shadow proxy (0..1) on a ground point at (x, z): the cloud density sampled at the
  * sun-ray intersection with each layer's mid altitude. Zero when the sun is below 3.4 deg.
  */
-export function sampleCloudShadowWorld(x: number, z: number, sunElevationDeg: number, timeSimS: number, seed: number): number {
+export function sampleCloudShadowWorld(
+  x: number, z: number, sunElevationDeg: number, timeSimS: number, seed: number,
+  field: CloudFieldModifier = NEUTRAL_CLOUD_FIELD,
+): number {
   const el = clamp(sunElevationDeg, -4, 75);
   const dir = sunDirection(el);
   if (dir.y <= 0.06) return 0;
@@ -443,7 +529,7 @@ export function sampleCloudShadowWorld(x: number, z: number, sunElevationDeg: nu
     const off = layer.altitudeM / dir.y;
     const sx = x + dir.x * off;
     const sz = z + dir.z * off;
-    const d = layerDensityAt(li, sx, layer.altitudeM, sz, timeSimS, seed);
+    const d = layerDensityAt(li, sx, layer.altitudeM, sz, timeSimS, seed, field);
     if (d > 0) clear *= 1 - clamp01(d * layer.shadowWeight);
   }
   return clamp01(1 - clear);

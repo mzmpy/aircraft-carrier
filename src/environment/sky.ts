@@ -60,6 +60,7 @@ export class SkySystem {
         uStarVisibility: { value: 0 },
         uInCloud: shared.uInCloud,
         uSunDisk: { value: 1 },
+        uLightning: shared.uLightning,
       },
       side: THREE.BackSide,
       depthWrite: false,

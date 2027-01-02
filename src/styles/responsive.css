@@ -223,6 +223,13 @@
 .app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .env-controls input[type="range"] { height: 32px; }
 .app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .env-controls .mini-toggle { min-height: 44px; padding: 0 8px; font-size: 10px; gap: 5px; }
 .app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .env-controls select { height: 44px; font-size: 11px; }
+.app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .weather-chip { min-height: 44px; padding: 4px 6px; gap: 6px; }
+.app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .weather-chip__zh { font-size: 12px; }
+.app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .weather-chip__en { font-size: 8px; }
+.app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .weather-icon { width: 26px; height: 22px; }
+.app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .weather-readout__summary { font-size: 10px; }
+.app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .weather-metrics dt { font-size: 9px; }
+.app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .weather-metrics dd { font-size: 9.5px; }
 .app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .env-grid { gap: 8px 10px; }
 .app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .range-endpoints { font-size: 8px; }
 .app-root:is([data-layout="compact"], [data-layout="tablet"]) .compact-sheet__content .part-list { max-height: none; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -385,4 +392,3 @@
 .app-root[data-layout="compact"] .status-extra .glossary-control { width: 100%; }
 .tablet-capsule__provenance { display: block; padding: 4px 10px 6px; border-top: 1px solid var(--line-hair); font-family: var(--font-zh); font-size: 10px; line-height: 1.35; color: var(--ink-secondary); white-space: nowrap; letter-spacing: 0.01em; }
 .app-root:is([data-layout="compact"], [data-layout="tablet"]) .glossary-close { min-width: 44px; min-height: 44px; }
-

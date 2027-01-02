@@ -60,7 +60,7 @@
 - **Maneuver Lab M1–M6**：选卡、开始/暂停/复位/中止；阶段、进度、HUD、纸带都由同一 SimEngine 的 `FlightState` 与真实 `ManeuverRunState` 驱动。M4 三处 WHAT-IF；M3 物理研究提示；M6 为唯一 A 级影像支持行为。
 - **Assisted Manual**：键盘（W/S/A/D/Q/E、油门、加力/减速板/起落架）或触控摇杆/油门；引擎提供 SAS、姿态辅助、自动协调与包线保护；输入只产生 `ControlInput`，没有位姿覆写。
 - **Airframe Inspection**：24 部件清单 + 16 个真实投影热点 + 画布 raycast 拾取；5 组可聚焦 range 滑杆（左右减速板、左右升降副翼、中央组）、起落架、座舱盖、TVC 覆盖与预设；选择时 App 层叠加琥珀色高亮 + 轮廓，退出/取消清理；Evidence Lens 着色与恢复。
-- **Environment / Quality**：云、云影、气流开关，太阳高度、风、湍流；high/medium/low 档位；自适应画质用真实帧时间 **3.0 s 滑窗、p75 > 24 ms、≥8 s 冷却**（`hidden` 与 `autoLoop=false` 时段不入窗）。
+- **Environment / Quality**：7 种可切换天气预设（晴朗、多云、阴天、雾、降雨、降雪、雷暴）联动天空、云量、雾、降水、闪电、积雪与风场；云、云影、气流开关，太阳高度、风、湍流；high/medium/low 档位；自适应画质用真实帧时间 **3.0 s 滑窗、p75 > 24 ms、≥8 s 冷却**（`hidden` 与 `autoLoop=false` 时段不入窗）。
 - **RANGE-02 台架 UI**：本地 Chakra Petch / Sometype Mono / Noto Sans SC、深碳/骨白/琥珀/氧化青、切角面板、刻度与 SIM 斜纹。桌面 1440×900、平板 768–1023（232 px 可折叠遥测胶囊 + 112 px 横向卡片条 + 曲线 tab）、手机 390/360。
 - **Telemetry / Strip / CSV**：HUD 20 Hz 节流读同一 FlightState；纸带 60 s 仿真时间窗，三轨可把第三轨切 Mach/高度并显示每轨当前值与单位；CSV 从同一遥测环形缓冲导出。
 - **Sources / Help / Settings / Glossary**：15 条来源（访问日期 2026-12-29）、P1/P2 只读对照、三说尺寸冲突、禁止声称清单、尺寸编辑区间、术语 popover（AoA、β、n_z、TAS、Mach、AGL/MSL、TVC、DSI、SAT）。

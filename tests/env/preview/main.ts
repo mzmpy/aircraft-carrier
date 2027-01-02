@@ -3,7 +3,7 @@
 // /env/preview.html. URL params pick a scenario; window.__ENV_PREVIEW__ exposes stats for QA.
 import * as THREE from 'three';
 import {
-  CLOUD_LAYERS, cloudClusterAt, createEnvironment, computeSkySample,
+  CLOUD_LAYERS, cloudClusterAt, createEnvironment, computeSkySample, isWeatherId, weatherPreset,
 } from '../../../src/environment/index';
 import type {
   AtmosphereSample, EnvironmentHandle, EnvironmentRenderStats, QualityTier, WindConfig,
@@ -66,6 +66,9 @@ const shadowsOn = flag('cloudshadows', base.shadows);
 let startX = num('x', base.startX);
 let startZ = num('z', base.startZ);
 const t0 = num('t0', base.t0);
+const weatherParam = params.get('weather');
+const previewWeather = isWeatherId(weatherParam) ? weatherParam : undefined;
+const weatherPresetValue = previewWeather ? weatherPreset(previewWeather) : null;
 const lookDy = num('lookdy', base.lookDy ?? 0);
 const camOffset = new THREE.Vector3(
   num('ox', base.camOffset[0]), num('oy', base.camOffset[1]), num('oz', base.camOffset[2]),
@@ -116,12 +119,16 @@ const camera = new THREE.PerspectiveCamera(fov, window.innerWidth / window.inner
 
 const windConfig: WindConfig = {
   ...DEFAULT_WIND_CONFIG,
-  turbulence: Math.max(0, Math.min(1, turbulence)),
+  turbulence: weatherPresetValue ? weatherPresetValue.wind.turbulence : Math.max(0, Math.min(1, turbulence)),
+  ...(weatherPresetValue ? {
+    prevailingEastMps: weatherPresetValue.wind.eastMps,
+    prevailingNorthMps: weatherPresetValue.wind.northMps,
+  } : {}),
   seed: num('windseed', DEFAULT_SEED),
 };
 
 const env: EnvironmentHandle = createEnvironment({
-  scene, renderer, seed: num('seed', DEFAULT_SEED), quality, windConfig,
+  scene, renderer, seed: num('seed', DEFAULT_SEED), quality, windConfig, weather: previewWeather,
 });
 
 // ---- placeholder proxy airframe (NOT the t5 model; just a scale + lighting reference) -----
@@ -183,7 +190,7 @@ const camWorld = new THREE.Vector3();
 const lookTarget = new THREE.Vector3();
 
 const api = {
-  ready: false, frames: 0, errors, fps: 0, scenario, quality,
+  ready: false, frames: 0, errors, fps: 0, scenario, quality, weather: previewWeather ?? env.getStats().weather,
   stats: null as EnvironmentRenderStats | null,
   info: { calls: 0, triangles: 0 }, glError: 0, cameraWorld: [0, 0, 0], aircraftWorld: [0, 0, 0],
   params: Object.fromEntries(params.entries()),
@@ -238,6 +245,7 @@ function step(dt: number): void {
     quality,
     sunElevationDeg: sunEl,
     flags: { airflow: airflowOn, clouds: cloudsOn, cloudShadows: shadowsOn },
+    weather: previewWeather,
   });
 
   renderer.render(scene, camera);
@@ -263,7 +271,7 @@ function step(dt: number): void {
     api.ready = true;
     if (hud) {
       hud.textContent = [
-        'RANGE-02 · ENV PREVIEW · ' + scenario.toUpperCase() + ' · ' + quality.toUpperCase(),
+        'RANGE-02 · ENV PREVIEW · ' + scenario.toUpperCase() + ' · ' + quality.toUpperCase() + ' · WEATHER ' + (previewWeather ?? 'default').toUpperCase(),
         'fps ' + api.fps.toFixed(1) + ' | draws ' + info.calls + ' | tris ' + Math.round(info.triangles / 1000) + 'k | env.triangles ' + lastStats.triangles,
         'cloudLayers ' + lastStats.cloudLayers + ' | billboards ' + lastStats.cloudBillboards + ' | streaks ' + lastStats.airflowStreaks,
         'inCloud ' + lastStats.inCloudFactor.toFixed(3) + ' | stars ' + lastStats.starVisibility.toFixed(2) + ' | zenith ' + lastStats.skyZenithHex + ' | horizon ' + lastStats.skyHorizonHex,

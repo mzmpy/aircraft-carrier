@@ -10,8 +10,9 @@ import type {
   FlightRuntimePort, FlightState, J36TestApi, ManeuverRunState, MountExperienceOptions, QualityTier, RenderPerfStats,
   ScenePort, ScreenProjection, SimEngine,
 } from '../shared/contracts';
-import { DEFAULT_AIRCRAFT_CONFIG, DEFAULT_SEED, FIXED_DT_S, QUALITY_TIER_SPECS } from '../shared/contracts';
+import { DEFAULT_AIRCRAFT_CONFIG, DEFAULT_SEED, DEFAULT_WIND_CONFIG, FIXED_DT_S, QUALITY_TIER_SPECS } from '../shared/contracts';
 import { aircraftVisualFromFlight, interpolateFlightState, mergeInspectionVisual } from '../shared/interpolate';
+import { isWeatherId, weatherPreset } from '../shared/weather';
 import { createAppController } from './controller';
 import { createAppStore } from './store';
 import { createFlightLoop } from './loop';
@@ -65,10 +66,24 @@ function describeError(error: unknown): string {
 function previewOverrides(): Partial<AppState> {
   if (typeof window === 'undefined') return {};
   try {
-    const preview = new URLSearchParams(window.location.search).get('preview');
-    if (preview === 'maneuver') return { mode: 'maneuver', cameraMode: 'chase', selectedManeuverId: 'M6' };
-    if (preview === 'manual') return { mode: 'manual', cameraMode: 'chase' };
-    if (preview === 'inspect') return { mode: 'inspect', cameraMode: 'orbit', paused: true };
+    const params = new URLSearchParams(window.location.search);
+    const preview = params.get('preview');
+    const overrides: Partial<AppState> = {};
+    if (preview === 'maneuver') Object.assign(overrides, { mode: 'maneuver', cameraMode: 'chase', selectedManeuverId: 'M6' });
+    else if (preview === 'manual') Object.assign(overrides, { mode: 'manual', cameraMode: 'chase' });
+    else if (preview === 'inspect') Object.assign(overrides, { mode: 'inspect', cameraMode: 'orbit', paused: true });
+    const weather = params.get('weather');
+    if (isWeatherId(weather)) {
+      const preset = weatherPreset(weather);
+      overrides.weather = weather;
+      overrides.wind = {
+        ...DEFAULT_WIND_CONFIG,
+        prevailingEastMps: preset.wind.eastMps,
+        prevailingNorthMps: preset.wind.northMps,
+        turbulence: preset.wind.turbulence,
+      };
+    }
+    return overrides;
   } catch { /* ignore malformed query */ }
   return {};
 }
@@ -508,6 +523,7 @@ export function mountFlightExperience(options: MountFlightExperienceOptions): Fl
       atmosphere: renderFlight.atmosphere, wind: renderFlight.wind,
       timeSimS: renderFlight.timeSimS, renderDeltaS: info.realDeltaS,
       quality: st.quality, sunElevationDeg: st.sunElevationDeg, flags: st.envFlags,
+      weather: st.weather,
     });
     renderer.render(threeScene, camera);
     const infoRender = (renderer as unknown as { info?: { render?: { calls?: number; triangles?: number }; memory?: { geometries?: number; textures?: number } } }).info;
@@ -845,7 +861,7 @@ export function mountFlightExperience(options: MountFlightExperienceOptions): Fl
       await yieldFrame();
       if (disposed) { resolveReady(); return; }
       try {
-        environment = createEnvironment({ scene: threeScene, renderer, seed: DEFAULT_SEED, quality: store.getState().quality, windConfig: store.getState().wind });
+        environment = createEnvironment({ scene: threeScene, renderer, seed: DEFAULT_SEED, quality: store.getState().quality, windConfig: store.getState().wind, weather: store.getState().weather });
       } catch (error) { throw new BootFailure('environment-build-failed', error instanceof Error ? error.message : String(error)); }
       controller.dispatch({ type: 'BOOT_PROGRESS', loading: { phase: 'building-world', progress01: 0.70, labelZh: '生成大气、云层与地形', detailZh: '环境 LOD 与风场就绪' } });
       await yieldFrame();
